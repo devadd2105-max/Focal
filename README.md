@@ -18,7 +18,7 @@ A photo coach that runs entirely in your browser. Drop in a photo and Focal chec
 
 - **Before and after:** every edit (straighten, crop, fix white balance) opens a draggable before/after slider, and the edited photo can be saved.
 - **Crop to a ratio:** one tap for 1:1, 4:5, 9:16, 16:9, 2:3, 3:2, A4 and more. The crop keeps the subject whole and on a strong point.
-- **Cull a shoot:** drop 3 to 30 photos and Focal ranks them, groups near-duplicates (perceptual hash), and flags soft, badly exposed or tilted frames. It cannot see closed eyes or expressions.
+- **Cull a shoot:** drop 3 to 100 photos and Focal ranks them, groups near-duplicates (perceptual hash), and flags soft, badly exposed or tilted frames. It cannot see closed eyes or expressions.
 - **Compare two shots:** side by side, with a plain explanation of why one scores higher.
 - **Sharpness map and dust spots:** a soft-to-sharp heat map of the frame, and rings around isolated dark round blobs in smooth areas that look like sensor dust.
 - **Colour tools:** white-balance advice with a one-click neutral preview, and a colour-blind preview (protan, deutan, tritan) with a check of whether the subject still stands out.

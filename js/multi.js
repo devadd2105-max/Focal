@@ -4,7 +4,7 @@ import { analyze } from './analyze.js';
 import { evaluate, GROUP_LABEL } from './checks.js';
 import { dHash, rankSeries, compareShots } from './extras.js';
 
-const MAX_SET = 30;
+const MAX_SET = 100;
 
 export function initMulti(D) {
   const root = document.getElementById('multi'), esc = D.esc;
@@ -35,12 +35,13 @@ export function initMulti(D) {
 
   /* ------------------------------------------------------------ series */
   async function startSeries(files) {
-    const my = run; files = files.slice(0, MAX_SET);
+    const my = run, capped = files.length > MAX_SET; files = files.slice(0, MAX_SET);
     shell('Cull a shoot', `Ranking ${files.length} photos. Each one is checked on this device and nothing is uploaded. Photos closer than a few points are a judgement call, so use the order as a first pass, not a verdict.`);
-    const b = body(); b.innerHTML = `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="${files.length}" aria-valuenow="0"><span id="prog-bar"></span></div><p class="srcnote" id="prog-t">Reading photo 1 of ${files.length}…</p>`;
-    items = []; sel = new Set(); filter = 'all'; const failed = [];
+    const b = body(); b.innerHTML = `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="${files.length}" aria-valuenow="0"><span id="prog-bar"></span></div><p class="srcnote" id="prog-t">Reading photo 1 of ${files.length}…</p>${files.length > 12 ? '<button type="button" class="btn ghost small" id="prog-stop">Stop and rank what is read so far</button>' : ''}`;
+    items = []; sel = new Set(); filter = 'all'; const failed = []; let stop = false;
+    b.querySelector('#prog-stop')?.addEventListener('click', () => { stop = true; });
     for (let i = 0; i < files.length; i++) {
-      if (my !== run) return;
+      if (my !== run || stop) break;
       b.querySelector('#prog-t').textContent = `Reading photo ${i + 1} of ${files.length}…`;
       await tick();
       try { items.push(await analyseOne(files[i], i)); } catch { failed.push(files[i].name); }
@@ -48,7 +49,7 @@ export function initMulti(D) {
     }
     if (my !== run) return;
     if (items.length < 2) { b.innerHTML = '<p class="notice-inline">Focal could not read enough of those files. Try JPEG or PNG copies.</p>'; return; }
-    renderSeries(failed, files.length > MAX_SET);
+    renderSeries(failed, capped);
   }
 
   function renderSeries(failed = [], capped = false) {
