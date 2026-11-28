@@ -24,7 +24,8 @@
       <svg class="iris" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="3"/><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M24 3 33 19 24 24Z"/><path d="M42.2 13.5 33 29 24 24Z"/><path d="M42.2 34.5 24 24 24 42.5 Z" transform="rotate(0)"/><path d="M24 45 15 29 24 24Z"/><path d="M5.8 34.5 15 19 24 24Z"/><path d="M5.8 13.5 24 24 24 5.5Z"/></g></svg>
       <span>Focal</span>
     </a>
-    <nav class="top-nav" aria-label="Page"><a href="how-it-works.html">How it works</a><a href="https://github.com/devadd2105-max/focal">Source</a></nav>
+    <nav class="top-nav" aria-label="Page"><a href="how-it-works.html">How it works</a><a href="https://github.com/devadd2105-max/focal">Source</a><span class="navtools"><button type="button" class="navbtn" id="helpbtn" aria-label="Help and keyboard shortcuts" title="Help and shortcuts (?)">?</button><button type="button" class="navbtn" id="dispbtn" aria-label="Display settings" aria-expanded="false" aria-controls="disp" title="Theme and text size">Aa</button></span></nav>
+    <div class="disp" id="disp" hidden role="group" aria-label="Display settings"><p>Theme</p><div class="seg"><button type="button" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="auto" aria-pressed="false">Device</button></div><p>Text size</p><div class="seg"><button type="button" data-size-set="s" aria-pressed="false">Small</button><button type="button" data-size-set="m" aria-pressed="true">Default</button><button type="button" data-size-set="l" aria-pressed="false">Large</button></div></div>
   </div>
 </header>
 
@@ -35,6 +36,7 @@
     <h1>A photo coach that works on the picture itself.</h1>
     <p class="lead">Drop in a photo. Focal checks the framing, light, sharpness, colour and camera settings, then draws what to fix right on the photo.</p>
     <p class="priv"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 9V6.5a5 5 0 0 1 10 0V9h1v8H4V9Zm2 0h6V6.5a3 3 0 0 0-6 0Z" fill="currentColor"/></svg><span><strong>Your photo never leaves this page.</strong> It is analysed inside your browser and is not uploaded or stored.</span></p>
+    <p class="hero-act"><button type="button" class="btn ghost" id="tourbtn">Take a 30-second tour</button></p>
       </div>
       <button type="button" class="hero-demo" id="herodemo" aria-label="Try Focal on a sample photo: a tilted seaside">
         <canvas id="herocv" width="720" height="480" aria-hidden="true"></canvas>
@@ -100,6 +102,7 @@
           <button type="button" class="btn ghost" id="straighten" hidden>Straighten</button>
           <button type="button" class="btn ghost" id="compare" hidden aria-pressed="false">Before / after</button>
           <button type="button" class="btn ghost" id="restore" hidden>Back to original</button>
+          <button type="button" class="btn ghost" id="share" title="Save a card with your photo and score">Share card</button>
           <label class="btn ghost" for="file">New photo</label>
         </div>
       </div>
@@ -128,6 +131,8 @@
         <button role="tab" id="t-focus" aria-controls="p-focus" aria-selected="false" tabindex="-1">Sharpness</button>
         <button role="tab" id="t-set" aria-controls="p-set" aria-selected="false" tabindex="-1">Camera settings</button>
         <button role="tab" id="t-crops" aria-controls="p-crops" aria-selected="false" tabindex="-1">Crops</button>
+        <button role="tab" id="t-edits" aria-controls="p-edits" aria-selected="false" tabindex="-1">Edits</button>
+        <button role="tab" id="t-learn" aria-controls="p-learn" aria-selected="false" tabindex="-1">Learn</button>
         <button role="tab" id="t-progress" aria-controls="p-progress" aria-selected="false" tabindex="-1">Progress</button>
         <button role="tab" id="t-tech" aria-controls="p-tech" aria-selected="false" tabindex="-1">All techniques</button>
       </div>
@@ -137,6 +142,8 @@
       <div class="panel" id="p-focus" role="tabpanel" aria-labelledby="t-focus" tabindex="0" hidden></div>
       <div class="panel" id="p-set" role="tabpanel" aria-labelledby="t-set" tabindex="0" hidden></div>
       <div class="panel" id="p-crops" role="tabpanel" aria-labelledby="t-crops" tabindex="0" hidden></div>
+      <div class="panel" id="p-edits" role="tabpanel" aria-labelledby="t-edits" tabindex="0" hidden></div>
+      <div class="panel" id="p-learn" role="tabpanel" aria-labelledby="t-learn" tabindex="0" hidden></div>
       <div class="panel" id="p-progress" role="tabpanel" aria-labelledby="t-progress" tabindex="0" hidden></div>
       <div class="panel" id="p-tech" role="tabpanel" aria-labelledby="t-tech" tabindex="0" hidden></div>
     </div>
@@ -144,6 +151,15 @@
 </main>
 
 <footer class="foot wrap"><p>Made by <a href="https://github.com/devadd2105-max">Devadarshan</a>. Open source on <a href="https://github.com/devadd2105-max/focal">GitHub</a>. <a href="how-it-works.html">How Focal works</a>. Your photos are analysed in your browser and never uploaded.</p></footer>
+<dialog id="help" class="help" aria-labelledby="help-h">
+  <h2 id="help-h">Keyboard shortcuts</h2>
+  <div class="help-grid">
+    <div><h3>On the photo</h3><dl><dt>G</dt><dd>Cycle the grid</dd><dt>O</dt><dd>Subject</dd><dt>H</dt><dd>Horizon</dd><dt>N</dt><dd>Lines</dd><dt>F</dt><dd>Focus edges</dd><dt>J</dt><dd>Clipping</dd><dt>E</dt><dd>Empty space</dd><dt>P</dt><dd>Sharpness map</dd><dt>D</dt><dd>Dust spots</dd><dt>L</dt><dd>Lights out</dd></dl></div>
+    <div><h3>Edits and tabs</h3><dl><dt>S</dt><dd>Straighten</dd><dt>B</dt><dd>Before / after</dd><dt>Z</dt><dd>Back to original</dd><dt>1 to 9, 0</dt><dd>Jump to a tab</dd><dt>← →</dt><dd>Move between tabs</dd><dt>?</dt><dd>This panel</dd></dl></div>
+    <div><h3>Cull a shoot</h3><dl><dt>← → ↑ ↓</dt><dd>Move between photos</dd><dt>K</dt><dd>Keep</dd><dt>X</dt><dd>Reject</dd><dt>U</dt><dd>Clear your choice</dd><dt>C</dt><dd>Tick to compare</dd><dt>B</dt><dd>Compare a burst</dd><dt>Enter</dt><dd>Open in coach</dd></dl></div>
+  </div>
+  <div class="help-act"><button type="button" class="btn ghost" data-tour>Take the 30-second tour</button><button type="button" class="btn" data-close>Close</button></div>
+</dialog>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

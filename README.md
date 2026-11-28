@@ -28,9 +28,16 @@ A photo coach that runs entirely in your browser. Drop in a photo and Focal chec
 
 Every finding is labelled **measured** (read from pixels) or **estimate** (a rule of thumb that can be wrong).
 
+- **Edit suggestions:** exposure, shadows, highlights, contrast, levels, saturation and sharpening, each previewed before and after with the reason it was suggested.
+- **Lens hints:** vignetting and colour fringing estimated from pixels; distortion hints from focal length only.
+- **Learn and drills:** every finding has a plain-language lesson, 14 short drills with a daily pick, and shoot checklists for six situations.
+- **Cull upgrades:** keep or reject override, CSV export, burst picker with a sharpness zoom, batch ZIP export (ratio, straighten), and keyboard control (press ? for the list).
+- **Faces:** headroom, eye line and edge checks, and face-aware crops. These use the browser's Shape Detection API, which only some Chromium builds ship, so they are off elsewhere. The blink flag is an experimental heuristic.
+- **Share card, light and dark theme, text size and a 30-second tour.**
+
 ## Limits
 
-Focal is a rule engine with image maths, not a model. It reads your goal by matching keywords. It cannot judge emotion, story, originality, S-curves, juxtaposition or scale, so a low score does not mean a bad photograph. Dust spots are only possible spots. Ranking a shoot cannot see closed eyes, expressions or the decisive moment. Colour-blind previews are simulations, not a clinical test. HEIC needs a browser that can decode it, and RAW files are read through their embedded JPEG preview.
+Focal is a rule engine with image maths, not a model. It reads your goal by matching keywords. It cannot judge emotion, story, originality, S-curves, juxtaposition or scale, so a low score does not mean a bad photograph. Dust spots are only possible spots. Ranking a shoot cannot reliably see closed eyes, expressions or the decisive moment; face and blink checks need a browser with face detection and were not tested against real faces. Colour-blind previews are simulations, not a clinical test. HEIC needs a browser that can decode it, and RAW files are read through their embedded JPEG preview.
 
 ## Run it
 

@@ -125,6 +125,7 @@ export function rankSeries(items, { dupDistance = 9 } = {}) {
     if (find('exposure') && find('exposure').severity >= 0.4) flags.push('Badly exposed');
     if (find('clipHi') && find('clipHi').severity >= 0.5) flags.push('Blown highlights');
     if (find('horizon') && find('horizon').severity >= 0.4) flags.push('Tilted horizon');
+    flags.push(...(it.extra || []));
     return { ...it, quality: it.ev.overall, flags, issues: ids };
   }).sort((a, b) => b.quality - a.quality);
   const leaders = [];

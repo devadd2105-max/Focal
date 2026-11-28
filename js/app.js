@@ -8,6 +8,12 @@ import { describeSettings, settingsFromForm, SETTINGS_IDS } from './settings.js'
 import { suggestCrops, straightenSize, cropForRatio, RATIOS } from './crops.js';
 import { dustSpots, whiteBalance, applyGains, simulateCB, cbSeparation, CB, embeddedJpeg, RAW_EXT, isHeic } from './extras.js';
 import * as hist from './history.js';
+import { EDITS, applyEdit, suggestEdits } from './edits.js';
+import { vignette, fringing, distortionHint } from './lens.js';
+import { hasFaceDetector, detectFaces, portraitChecks, faceCrop, eyeDetail } from './faces.js';
+import { DRILLS, dailyDrill, gradeDrill } from './drills.js';
+import { CHECKLISTS } from './checklists.js';
+import { lessonFor } from './lessons.js';
 import { SAMPLES } from './scenes.js';
 import { draw, drawHist, zebraCanvas, focusCanvas, heatCanvas } from './overlay.js';
 
@@ -130,7 +136,7 @@ async function analyseCurrent(token, fresh) {
   S.assets = {};
   if (fresh) for (const k of ['subject', 'lines', 'horizon', 'focus', 'zebra', 'space', 'heat', 'dust']) S.ov[k] = false;
   busy(false); $('result').hidden = false; enterWorkspace();
-  refresh(true);
+  refresh(!!fresh);
   if (fresh) { try { hist.record(localStorage, S.orig.name, S.ev); } catch { /* storage blocked */ } renderProgress(); }
   if (fresh) $('result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 }
@@ -149,7 +155,7 @@ const band = (v) => (v >= 75 ? 'var(--good)' : v >= 55 ? 'var(--warn)' : 'var(--
 function verdict(v) { return v >= 82 ? 'Strong picture' : v >= 70 ? 'Good, with a few fixes' : v >= 50 ? 'Needs some work' : 'Needs a rethink'; }
 
 function renderScore() {
-  const r = S.ev; $('big').textContent = r.overall; $('big').style.setProperty('--c', band(r.overall)); $('verdict').textContent = verdict(r.overall);
+  const r = S.ev; $('big').textContent = r.overall; $('big').style.setProperty('--c', band(r.overall)); $('big').style.setProperty('--p', r.overall); $('verdict').textContent = verdict(r.overall);
   $('bars').innerHTML = Object.entries(r.scores).map(([g, v]) => `<div class="bar"><b>${GROUP_LABEL[g]}</b><span class="track"><span class="fill" style="width:${v}%;--c:${band(v)}"></span></span><em>${v}</em></div>`).join('');
   const gl = $('goalline'), p = currentGoals();
   if (r.goalMatch != null) { gl.hidden = false; gl.innerHTML = `<b>Fit for your goal: ${r.goalMatch}/100.</b> Judged as ${p.matched.map((x) => esc(x.label)).join(', ')}.${r.intents.length ? ` ${r.intents.length} thing${r.intents.length > 1 ? 's' : ''} that would normally count against it ${r.intents.length > 1 ? 'are' : 'is'} marked as deliberate.` : ''}`; }
@@ -184,8 +190,9 @@ function card(f) {
   const st = f.state === 'intent' ? '<span class="tag intent">deliberate</span>' : '';
   const note = f.state === 'intent' ? `<p class="intent-note">Counted as deliberate for ${esc(f.intent.goal)}: ${esc(f.intent.text)}</p>` : '';
   const more = f.why || f.fix ? `<details><summary>Why and what to do</summary>${f.why ? `<p>${esc(f.why)}</p>` : ''}${f.fix ? `<p><b>Try:</b> ${esc(f.fix)}</p>` : ''}</details>` : '';
+  const L = lessonFor(f.id), learn = L ? `<details class="learn"><summary>Learn: what this means</summary>${L.fig || ''}<p>${esc(L.text)}</p></details>` : '';
   const act = showBtn(f) ? `<div class="act">${showBtn(f)}</div>` : '';
-  return `<article class="f ${cls}"><div class="f-head">${gicon(f.group)}<h4>${esc(f.title)}</h4>${f.measure ? `<span class="tag">${esc(f.measure)}</span>` : ''}${conf}${st}</div><p>${esc(f.summary)}</p>${note}${more}${act}</article>`;
+  return `<article class="f ${cls}"><div class="f-head">${gicon(f.group)}<h4>${esc(f.title)}</h4>${f.measure ? `<span class="tag">${esc(f.measure)}</span>` : ''}${conf}${st}</div><p>${esc(f.summary)}</p>${note}${more}${learn}${act}</article>`;
 }
 const order = (a, b) => ({ issue: 0, intent: 1, info: 2, good: 3 }[a.state] - { issue: 0, intent: 1, info: 2, good: 3 }[b.state]) || b.effective * b.weight - a.effective * a.weight;
 const cards = (fs) => fs.length ? fs.sort(order).map(card).join('') : '';
@@ -203,16 +210,16 @@ function renderPanels() {
   $('p-overview').innerHTML = `${workingCard(r)}${goalBits}${cards(F.filter((f) => notSet(f) && (f.state === 'issue' || f.state === 'intent')))}${F.some((f) => notSet(f) && f.state === 'issue') ? '' : '<p>No problems found in the measured checks.</p>'}<h3>Working well</h3>${cards(F.filter((f) => notSet(f) && f.state === 'good')) || '<p>Nothing stands out yet.</p>'}<h3>Not measured</h3><p>Focal cannot judge these, so a low score does not mean a bad photo:</p><ul class="chip-list">${r.notMeasured.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`;
   // composition
   const pl = r.placement, fitRows = pl ? ['thirds', 'golden', 'centred', 'diagonals'].map((k) => `<div class="fit ${pl.best.id === k ? 'best' : ''}"><b>${{ thirds: 'Rule of thirds', golden: 'Golden ratio', centred: 'Centred', diagonals: 'Diagonal' }[k]}</b><span class="track"><span class="fill" style="width:${Math.round(pl.fits[k].fit * 100)}%"></span></span><em>${Math.round(pl.fits[k].fit * 100)}</em></div>`).join('') : '';
-  $('p-comp').innerHTML = `${pl ? `<div class="setcard"><h4>Where the subject sits</h4><p class="srcnote">How closely the main subject matches each classic placement (100 is exact). Turn on Subject and a grid to see it.</p><div class="fits">${fitRows}</div></div>` : '<p>No clear main subject was found, so placement was not checked.</p>'}${cards(group('comp')) || '<p>No composition problems found.</p>'}`;
+  $('p-comp').innerHTML = `${pl ? `<div class="setcard"><h4>Where the subject sits</h4><p class="srcnote">How closely the main subject matches each classic placement (100 is exact). Turn on Subject and a grid to see it.</p><div class="fits">${fitRows}</div></div>` : '<p>No clear main subject was found, so placement was not checked.</p>'}<div id="facecard"></div>${cards(group('comp')) || '<p>No composition problems found.</p>'}`;
   // light and colour
   const c = m.colour;
   $('p-light').innerHTML = `<div class="setcard"><h4>Exposure</h4><div class="meter">${meterSvg(m.light.evMid)}</div></div>${histogramCard(r.histogram)}${cards([...group('light'), ...group('colour')])}${wbCard()}${cbCard()}${c.palette.length ? `<h3>Main colours</h3><div class="palette" role="img" aria-label="Main colours of the photo">${c.palette.map((q) => `<i style="background:${q.hex};flex:${Math.max(q.share, 0.02)}"></i>`).join('')}</div><p class="pal-l">${c.palette.map((q) => esc(q.hex)).join(' ')}</p><p>Colour scheme: ${esc(c.harmony)}. Average saturation ${Math.round(c.sat * 100)}%.</p>` : ''}`;
   // focus
-  $('p-focus').innerHTML = `${cards(group('focus')) || '<p>No sharpness problems found.</p>'}<div class="setcard"><h4>See where it is sharp</h4><p class="srcnote"><b>Focus</b> outlines the sharpest edges in cyan. <b>Sharpness map</b> colours every part of the frame from soft (red) to sharp (blue), so you can see exactly where the focus landed.</p><div class="row"><button type="button" class="btn ghost small" data-show="heat">Show sharpness map</button><button type="button" class="btn ghost small" data-show="focus">Show focus edges</button></div></div>${dustCard()}`;
+  $('p-focus').innerHTML = `${cards(group('focus')) || '<p>No sharpness problems found.</p>'}<div class="setcard"><h4>See where it is sharp</h4><p class="srcnote"><b>Focus</b> outlines the sharpest edges in cyan. <b>Sharpness map</b> colours every part of the frame from soft (red) to sharp (blue), so you can see exactly where the focus landed.</p><div class="row"><button type="button" class="btn ghost small" data-show="heat">Show sharpness map</button><button type="button" class="btn ghost small" data-show="focus">Show focus edges</button></div></div>${dustCard()}${lensCard()}`;
   // settings
   renderSettings(F.filter((f) => SETTINGS_IDS.includes(f.id)));
   // crops
-  renderCrops();
+  renderCrops(); renderEdits(); renderLearn(); loadFaces();
   // techniques
   const groups = {}; for (const t of r.techniques) (groups[t.group] ||= []).push(t);
   $('p-tech').innerHTML = `${eyeCard()}<p>${r.techniques.filter((t) => t.used).length} of ${r.techniques.length} techniques found. Estimates are marked.</p>` + Object.entries(groups).map(([g, ts]) => `<div class="tgroup"><h3>${esc(g)}</h3>${ts.map((t) => `<details class="tech ${t.used ? 'used' : ''}"><summary><span class="mk" aria-hidden="true">${t.used ? '✓' : ''}</span><span>${esc(t.label)}<span class="visually-hidden">${t.used ? ' (found)' : ' (not found)'}</span></span><span class="tag ${t.confidence === 'estimated' ? 'est' : ''}">${t.confidence === 'estimated' ? 'estimate' : 'measured'}</span></summary><div class="body"><span>${esc(t.detail)}</span><span><b>How:</b> ${esc(t.how)}</span></div></details>`).join('')}</div>`).join('');
@@ -340,7 +347,7 @@ function fixColour() {
   const out = applyGains({ w: src.width, h: src.height, data: d.data }, whiteBalance(S.m).gains), c = document.createElement('canvas');
   c.width = src.width; c.height = src.height; c.getContext('2d').putImageData(new ImageData(out.data, out.w, out.h), 0, 0); editTo(c);
 }
-document.addEventListener('click', (e) => { if (e.target.id === 'wbfix') fixColour(); });
+document.addEventListener('click', (e) => { if (e.target.id === 'wbfix' || e.target.hasAttribute?.('data-wbfix')) fixColour(); });
 document.addEventListener('change', (e) => { if (e.target.id === 'cbsel') { S.cb = e.target.value; S.cmp = false; syncCompare(); const n = $('cbnote'); if (n) n.innerHTML = cbNote(); } });
 
 /* ------------------------------------------------ before and after */
@@ -382,6 +389,142 @@ document.addEventListener('click', (e) => {
   renderProgress();
 });
 
+
+/* ------------------------------------------------------------- edits */
+const MANUAL = ['exposure', 'shadows', 'highlights', 'contrast', 'levels', 'saturation', 'sharpen'];
+function editCard(s, manual) {
+  const id = s.id, isExp = id === 'exposure', min = isExp && manual ? -100 : 0, val = manual ? (isExp ? 0 : 50) : Math.round((s.amount ?? 1) * 100), name = s.label || EDITS[id].label;
+  const note = manual ? '' : `<p class="srcnote">${esc(s.why)}</p>`;
+  return `<div class="setcard edit" data-edit="${id}" data-manual="${manual ? 1 : 0}" ${s.extra != null ? `data-extra="${s.extra}"` : ''}><h4>${esc(name)}${manual ? '' : ' <span class="tag est">suggested</span>'}</h4>${note}<label class="rng"><span>${isExp && manual ? 'Stops' : 'Strength'}</span><input type="range" min="${min}" max="100" value="${val}" aria-label="${esc(name)} strength"><output>${isExp && manual ? '0.0' : val + '%'}</output></label><div class="row"><button type="button" class="btn small" data-doedit>Apply</button></div></div>`;
+}
+function renderEdits() {
+  const sugg = suggestEdits(S.m, S.ev), have = new Set(sugg.map((x) => x.id));
+  const wb = whiteBalance(S.m);
+  $('p-edits').innerHTML = `<p>Each edit works on a copy, then opens the before and after slider. Use <b>Back to original</b> to undo everything, or <b>Save edited photo</b> to keep it.</p>${sugg.length ? `<h3>Suggested for this photo</h3>${sugg.map((x) => editCard(x, false)).join('')}` : '<p>Focal found nothing that clearly needs fixing with an edit.</p>'}${wb.neutral ? '' : `<div class="setcard"><h4>White balance <span class="tag est">suggested</span></h4><p class="srcnote">${esc(wb.summary)}</p><div class="row"><button type="button" class="btn small" data-wbfix>Preview neutral white balance</button></div></div>`}<h3>All adjustments</h3>${MANUAL.filter((id) => !have.has(id)).map((id) => editCard({ id }, true)).join('')}`;
+}
+document.addEventListener('input', (e) => {
+  const r = e.target.closest?.('.edit input[type=range]'); if (!r) return;
+  const card = r.closest('.edit'), o = card.querySelector('output'), v = +r.value;
+  o.textContent = card.dataset.edit === 'exposure' && card.dataset.manual === '1' ? `${v >= 0 ? '+' : ''}${(v / 50).toFixed(1)}` : `${v}%`;
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-doedit]'); if (!b) return;
+  const card = b.closest('.edit'), id = card.dataset.edit, v = +card.querySelector('input').value, manual = card.dataset.manual === '1';
+  let amount = v / 100, extra;
+  if (id === 'exposure') { if (manual) { amount = 1; extra = v / 50; } else extra = +card.dataset.extra; }
+  if (!amount && !extra) return toast('Move the slider first.');
+  busy(true);
+  setTimeout(() => {
+    const src = S.cur.canvas, d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height);
+    const out = applyEdit({ w: src.width, h: src.height, data: d.data }, id, amount, extra), c = document.createElement('canvas');
+    c.width = src.width; c.height = src.height; c.getContext('2d').putImageData(new ImageData(out.data, out.w, out.h), 0, 0); editTo(c);
+  }, 20);
+});
+
+/* -------------------------------------------------- lens and faces */
+function lensCard() {
+  const img = rgbaOf(S.cur.canvas), v = vignette(img), f = fringing(img), d = distortionHint(S.settings), est = '<span class="tag est">estimate</span>';
+  const rows = [
+    `<li><b>Vignetting</b> ${est}: ${v.likely ? `corners are about ${v.stops.toFixed(1)} stop${v.stops >= 1.5 ? 's' : ''} darker than the centre, evenly all round. That is typical of a wide aperture. Brighten the corners when editing, or stop down a little.` : v.stops >= 0.6 ? 'the corners are darker, but unevenly, so it is more likely the light or the scene.' : 'no sign of darkened corners.'}</li>`,
+    `<li><b>Colour fringing</b> ${est}: ${f.likely ? 'coloured halos (often purple and green) show along hard edges. Remove them with a lens profile or the defringe slider, and stop down slightly.' : f.edges < 80 ? 'not enough hard edges to judge.' : 'no clear fringes along hard edges.'}</li>`,
+    d ? `<li><b>Distortion</b>: ${esc(d)}</li>` : '',
+  ].join('');
+  return `<div class="setcard"><h4>Lens check</h4><p class="srcnote">Read from the pixels and the focal length. Dark skies and coloured objects can imitate these, so treat them as hints.</p><ul class="lens-list">${rows}</ul></div>`;
+}
+async function loadFaces() {
+  const tok = S.token, host = () => $('facecard');
+  if (!host()) return;
+  if (!hasFaceDetector()) { host().innerHTML = '<div class="setcard"><h4>Faces</h4><p class="srcnote">Face checks (headroom, eye line, face-aware crops) need a browser with the Face Detection API, which is only in some Chromium builds. It is not available in this browser, so nothing was checked. Nothing is sent anywhere either way.</p></div>'; return; }
+  S.assets.faces ??= await detectFaces(S.cur.canvas, S.cur.canvas.width, S.cur.canvas.height);
+  if (tok !== S.token || !host()) return;
+  const faces = S.assets.faces;
+  if (!faces || !faces.length) { host().innerHTML = '<div class="setcard"><h4>Faces</h4><p class="srcnote">No faces found in this photo.</p></div>'; return; }
+  const checks = portraitChecks(faces, S.cur.canvas.width, S.cur.canvas.height).map((c) => ({ ...c, confidence: 'estimated', severity: 0.5, group: 'comp' }));
+  const main = [...faces].sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0], ed = eyeDetail(rgbaOf(S.cur.canvas), main);
+  if (ed.maybeClosed) checks.push({ id: 'blink', state: 'issue', confidence: 'estimated', severity: 0.4, group: 'comp', title: 'Eyes may be closed', measure: 'experimental', summary: 'The area around both eyes looks flat, which can mean a blink. This is a rough guess from pixels, so check the eyes yourself.' });
+  host().innerHTML = `<h3>${faces.length} face${faces.length === 1 ? '' : 's'} found</h3>${checks.map(card).join('')}<div class="setcard"><h4>Face-aware crop</h4><p class="srcnote">Puts the eyes on the top third line and keeps the face whole.</p><div class="chips">${[['Portrait 4:5', 0.8], ['Square', 1], ['Story 9:16', 9 / 16], ['3:2', 1.5]].map(([l, r]) => `<button type="button" class="chip" data-facecrop="${r}">${l}</button>`).join('')}</div><div id="faceout"></div></div>`;
+}
+document.addEventListener('click', (e) => {
+  const fc = e.target.closest('[data-facecrop]'), ap = e.target.closest('[data-applyface]');
+  if (fc && S.assets.faces?.length) {
+    const main = [...S.assets.faces].sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0], r = faceCrop(main, S.cur.canvas.width, S.cur.canvas.height, +fc.dataset.facecrop);
+    S.faceRect = r.rect; S.ov.crop = r.rect; redraw();
+    $('faceout').innerHTML = `<p class="srcnote">${r.keepsFace ? 'The face stays whole.' : 'The face does not fully fit this shape.'} Eye line at ${Math.round(r.eyeLine * 100)}% from the top.</p><div class="row"><button type="button" class="btn small" data-applyface>Apply crop</button></div>`;
+  }
+  if (ap && S.faceRect) applyCrop(S.faceRect);
+});
+
+/* ------------------------------------------------------------- learn */
+function renderLearn() {
+  const cur = S.drill ? DRILLS.find((d) => d.id === S.drill) : dailyDrill(), daily = dailyDrill();
+  $('p-learn').innerHTML = `<div class="setcard"><h4>Today's challenge</h4><p class="srcnote">Pick a challenge, shoot or choose a photo that tries it, then ask Focal whether it worked.</p><label class="sel"><span>Challenge</span><select id="drillsel">${DRILLS.map((d) => `<option value="${d.id}" ${d.id === cur.id ? 'selected' : ''}>${esc(d.title)}${d.id === daily.id ? ' (today)' : ''}</option>`).join('')}</select></label><p><b>${esc(cur.title)}.</b> ${esc(cur.brief)}</p><ul class="tips">${cur.tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul><div class="row"><button type="button" class="btn small" id="drillgo">Grade my open photo</button></div><p class="srcnote" id="drillout" role="status"></p></div><h3>Checklists</h3>${CHECKLISTS.map((c) => `<details class="check"><summary>${esc(c.name)}</summary><ol>${c.steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol></details>`).join('')}`;
+}
+document.addEventListener('change', (e) => { if (e.target.id === 'drillsel') { S.drill = e.target.value; renderLearn(); } });
+document.addEventListener('click', (e) => {
+  if (e.target.id !== 'drillgo') return;
+  const d = S.drill ? DRILLS.find((x) => x.id === S.drill) : dailyDrill(), r = gradeDrill(d, S.ev), o = $('drillout');
+  o.className = `srcnote ${r.pass ? 'pass' : ''}`; o.textContent = `${r.pass ? 'Challenge met. ' : ''}${r.text}`;
+});
+
+/* ----------------------------------------------------------- share card */
+async function shareCard() {
+  await document.fonts?.ready;
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  g.fillStyle = '#090b10'; g.fillRect(0, 0, W, H);
+  const img = S.cur.canvas, box = { x: 40, y: 40, w: W - 80, h: 860 }, k = Math.min(box.w / img.width, box.h / img.height), pw = img.width * k, ph = img.height * k, px = box.x + (box.w - pw) / 2, py = box.y + (box.h - ph) / 2;
+  g.drawImage(img, px, py, pw, ph);
+  const ov = $('overlay'); if (ov.width && ov.height) g.drawImage(ov, px, py, pw, ph);
+  const sc = S.ev.overall, cx = 150, cy = 1050, R = 78, col = band(sc).startsWith('var') ? ({ 'var(--good)': '#4f9bff', 'var(--warn)': '#ffb84a', 'var(--bad)': '#ff6b7d' })[band(sc)] : '#4f9bff';
+  g.lineWidth = 14; g.strokeStyle = '#1b2233'; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.stroke();
+  g.strokeStyle = col; g.lineCap = 'round'; g.beginPath(); g.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + (sc / 100) * Math.PI * 2); g.stroke();
+  g.fillStyle = '#eef2fa'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '500 64px Lora, Georgia, serif'; g.fillText(String(sc), cx, cy + 2);
+  g.textAlign = 'left'; g.font = '600 38px Lora, Georgia, serif'; g.fillText(verdict(sc), 270, 1010);
+  g.font = '400 25px Inter, system-ui, sans-serif'; g.fillStyle = '#a9b3c7';
+  Object.entries(S.ev.scores).forEach(([k2, v], i) => { g.fillText(`${GROUP_LABEL[k2]} ${v}`, 270 + (i % 3) * 250, 1062 + Math.floor(i / 3) * 40); });
+  g.fillStyle = '#eef2fa'; g.font = '600 28px Inter, system-ui, sans-serif'; g.fillText('Fix first', 60, 1180);
+  g.font = '400 27px Inter, system-ui, sans-serif'; g.fillStyle = '#c9d2e6';
+  (S.ev.fixFirst.length ? S.ev.fixFirst.slice(0, 3).map((f) => f.title) : ['Nothing big stands out']).forEach((t, i) => g.fillText(`${i + 1}.  ${t.length > 52 ? t.slice(0, 50) + '…' : t}`, 60, 1225 + i * 38));
+  g.fillStyle = '#4f9bff'; g.font = '600 26px Lora, Georgia, serif'; g.textAlign = 'right'; g.fillText('Checked with Focal', W - 50, 1300);
+  g.fillStyle = '#7782a0'; g.font = '400 20px Inter, system-ui, sans-serif'; g.fillText('devadd2105-max.github.io/Focal', W - 50, 1328);
+  c.toBlob(async (b) => {
+    const file = new File([b], 'focal-result.png', { type: 'image/png' });
+    try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'My photo, checked with Focal' }); return; } } catch (err) { if (err?.name === 'AbortError') return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'focal-result.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Saved the share card as a PNG.');
+  }, 'image/png');
+}
+$('share').addEventListener('click', shareCard);
+
+/* ------------------------------------------- display, help and tour */
+const DISP_KEY = 'focal.display.v1', DISP = { theme: 'dark', size: 'm' };
+function applyDisplay() {
+  const dark = DISP.theme === 'dark' || (DISP.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'; document.documentElement.dataset.size = DISP.size;
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#090b10' : '#f4f6fb');
+  document.querySelectorAll('[data-theme-set]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.themeSet === DISP.theme));
+  document.querySelectorAll('[data-size-set]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.sizeSet === DISP.size));
+}
+try { Object.assign(DISP, JSON.parse(localStorage.getItem(DISP_KEY)) || {}); } catch { /* defaults */ }
+applyDisplay();
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyDisplay);
+$('dispbtn').addEventListener('click', () => { const p = $('disp'), open = p.hidden; p.hidden = !open; $('dispbtn').setAttribute('aria-expanded', open); });
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-theme-set]'), z = e.target.closest('[data-size-set]');
+  if (t) DISP.theme = t.dataset.themeSet; if (z) DISP.size = z.dataset.sizeSet;
+  if (t || z) { applyDisplay(); try { localStorage.setItem(DISP_KEY, JSON.stringify(DISP)); } catch { /* blocked */ } }
+  if (!e.target.closest('#disp, #dispbtn') && !$('disp').hidden) { $('disp').hidden = true; $('dispbtn').setAttribute('aria-expanded', 'false'); }
+});
+const help = $('help');
+$('helpbtn').addEventListener('click', () => help.showModal?.());
+help.addEventListener('click', (e) => { if (e.target === help || e.target.closest('[data-close]')) help.close(); if (e.target.closest('[data-tour]')) { help.close(); runTour(); } });
+document.addEventListener('keydown', (e) => { if (e.key === '?' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.preventDefault(); help.open ? help.close() : help.showModal?.(); } });
+function ready() {
+  if (S.m && !$('result').hidden) return Promise.resolve();
+  document.querySelector('#samples .sample')?.click();
+  return new Promise((res) => { const t = setInterval(() => { if (S.m && !$('result').hidden) { clearInterval(t); res(); } }, 100); });
+}
+async function runTour() { const { startTour } = await import('./tour.js'); startTour({ ready, selectTab: (id) => selectTab(id, false) }); }
+$('tourbtn')?.addEventListener('click', runTour);
+
 /* ------------------------------------------------- viewer controls */
 function syncTools() {
   document.querySelectorAll('.tgl').forEach((b) => b.setAttribute('aria-pressed', !!S.ov[b.dataset.ov]));
@@ -416,7 +559,12 @@ function enterWorkspace() {
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || !S.m) return;
   const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-  const k = e.key.toLowerCase(), map = { j: 'zebra', o: 'subject', h: 'horizon', f: 'focus', e: 'space', n: 'lines', p: 'heat', d: 'dust' };
+  const k = e.key.toLowerCase();
+  if (/^[0-9]$/.test(e.key)) { const t = TABS[(+e.key + 9) % 10]; if (t) selectTab(t, false); return; }
+  if (k === 'b') { if (S.cur !== S.orig) { S.cmp = !S.cmp; syncCompare(); } return; }
+  if (k === 's') { if (!$('straighten').hidden) $('straighten').click(); return; }
+  if (k === 'z') { if (S.cur !== S.orig) restore(); return; }
+  const map = { j: 'zebra', o: 'subject', h: 'horizon', f: 'focus', e: 'space', n: 'lines', p: 'heat', d: 'dust' };
   if (k === 'g') { const o = ['off', 'thirds', 'golden', 'diagonal']; const opts = [...$('gridsel').options].map((x) => x.value); const i = opts.indexOf(S.ov.grid); S.ov.grid = opts[(i + 1) % opts.length]; }
   else if (k === 'l') { document.body.classList.toggle('lights-out'); return; }
   else if (map[k]) { const b = document.querySelector(`[data-ov="${map[k]}"]`); if (b && b.disabled) return; S.ov[map[k]] = !S.ov[map[k]]; }
@@ -443,7 +591,7 @@ function renderLcd() {
 }
 
 /* ------------------------------------------------------------ tabs */
-const TABS = ['overview', 'comp', 'light', 'focus', 'set', 'crops', 'progress', 'tech'];
+const TABS = ['overview', 'comp', 'light', 'focus', 'set', 'crops', 'edits', 'learn', 'progress', 'tech'];
 function selectTab(id, focus = true) {
   for (const t of TABS) { const sel = t === id, b = $('t-' + t); b.setAttribute('aria-selected', sel); b.tabIndex = sel ? 0 : -1; $('p-' + t).hidden = !sel; }
   if (focus) $('t-' + id).focus();
