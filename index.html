@@ -7,6 +7,12 @@
 <meta name="description" content="Drop in a photo and Focal checks framing, light, sharpness, colour and camera settings, then shows what to fix right on the picture. Nothing is uploaded.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<meta name="theme-color" content="#090b10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Focal">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -51,14 +57,22 @@
     </div>
   </section>
 
+  <section id="multi" class="multi" hidden aria-label="Several photos"></section>
+
   <section id="empty" class="empty" aria-labelledby="drop-h">
     <label class="drop" id="drop" for="file">
       <span class="drop-art" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></span>
       <span class="drop-t" id="drop-h">Drop a photo here</span>
       <span class="drop-s">or <u>choose a file</u>. You can also paste one with Ctrl+V.</span>
-      <span class="drop-f">JPEG or PNG works best. Camera settings are read from JPEG files that still carry them.</span>
+      <span class="drop-f">JPEG or PNG works best. HEIC opens where the browser allows it, and camera RAW files open from the preview inside them. Drop several photos at once to rank or compare them.</span>
     </label>
-    <input id="file" class="visually-hidden" type="file" accept="image/*">
+    <input id="file" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.nrw,.arw,.orf,.rw2,.raf,.pef,.srw">
+    <input id="series-file" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.nrw,.arw,.orf,.rw2,.raf,.pef,.srw" tabindex="-1">
+    <input id="compare-file" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.nrw,.arw,.orf,.rw2,.raf,.pef,.srw" tabindex="-1">
+    <div class="multi-entry">
+      <button type="button" class="btn ghost" id="open-series"><b>Cull a shoot</b><span>Rank 3 to 30 photos, find near-duplicates and rejects</span></button>
+      <button type="button" class="btn ghost" id="open-compare"><b>Compare two shots</b><span>See why one version beats the other</span></button>
+    </div>
     <div class="samples">
       <p class="samples-l">No photo handy? Try a sample.</p>
       <div class="sample-row" id="samples"></div>
@@ -79,9 +93,12 @@
           <button type="button" class="tgl" data-ov="focus" aria-pressed="false" title="Focus (F)">Focus</button>
           <button type="button" class="tgl" data-ov="zebra" aria-pressed="false" title="Clipping (J)">Clipping</button>
           <button type="button" class="tgl" data-ov="space" aria-pressed="false" title="Empty space (E)">Empty space</button>
+          <button type="button" class="tgl" data-ov="heat" aria-pressed="false" title="Sharpness map (P)">Sharpness map</button>
+          <button type="button" class="tgl" data-ov="dust" aria-pressed="false" title="Dust spots (D)">Dust</button>
         </div>
-        <div class="vact"><span class="keys" aria-hidden="true">G grid · J clipping · L lights out</span>
+        <div class="vact"><span class="keys" aria-hidden="true">G grid · J clipping · P sharpness · D dust · L lights out</span>
           <button type="button" class="btn ghost" id="straighten" hidden>Straighten</button>
+          <button type="button" class="btn ghost" id="compare" hidden aria-pressed="false">Before / after</button>
           <button type="button" class="btn ghost" id="restore" hidden>Back to original</button>
           <label class="btn ghost" for="file">New photo</label>
         </div>
@@ -111,6 +128,7 @@
         <button role="tab" id="t-focus" aria-controls="p-focus" aria-selected="false" tabindex="-1">Sharpness</button>
         <button role="tab" id="t-set" aria-controls="p-set" aria-selected="false" tabindex="-1">Camera settings</button>
         <button role="tab" id="t-crops" aria-controls="p-crops" aria-selected="false" tabindex="-1">Crops</button>
+        <button role="tab" id="t-progress" aria-controls="p-progress" aria-selected="false" tabindex="-1">Progress</button>
         <button role="tab" id="t-tech" aria-controls="p-tech" aria-selected="false" tabindex="-1">All techniques</button>
       </div>
       <div class="panel" id="p-overview" role="tabpanel" aria-labelledby="t-overview" tabindex="0"></div>
@@ -119,6 +137,7 @@
       <div class="panel" id="p-focus" role="tabpanel" aria-labelledby="t-focus" tabindex="0" hidden></div>
       <div class="panel" id="p-set" role="tabpanel" aria-labelledby="t-set" tabindex="0" hidden></div>
       <div class="panel" id="p-crops" role="tabpanel" aria-labelledby="t-crops" tabindex="0" hidden></div>
+      <div class="panel" id="p-progress" role="tabpanel" aria-labelledby="t-progress" tabindex="0" hidden></div>
       <div class="panel" id="p-tech" role="tabpanel" aria-labelledby="t-tech" tabindex="0" hidden></div>
     </div>
   </section>

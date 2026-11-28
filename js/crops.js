@@ -78,3 +78,28 @@ function reason(m, c, s) {
   if (c.w * c.h < 0.75 && area > ((s.x1 - s.x0) * (s.y1 - s.y0)) * 1.3) bits.push('makes the subject larger');
   return bits.join(' and ');
 }
+
+/* ------------------------------------------------ crop to a fixed ratio */
+export const RATIOS = [
+  { id: '1:1', label: 'Square 1:1', r: 1 }, { id: '4:5', label: 'Instagram 4:5', r: 4 / 5 }, { id: '5:4', label: '5:4', r: 5 / 4 },
+  { id: '9:16', label: 'Story 9:16', r: 9 / 16 }, { id: '16:9', label: 'Wide 16:9', r: 16 / 9 }, { id: '2:3', label: '2:3', r: 2 / 3 }, { id: '3:2', label: '3:2', r: 3 / 2 },
+  { id: 'A4p', label: 'A4 portrait', r: 210 / 297 }, { id: 'A4l', label: 'A4 landscape', r: 297 / 210 },
+];
+/** Largest-as-possible crop with an exact aspect ratio, placed to keep the subject whole and on a strong point. */
+export function cropForRatio(m, ratio) {
+  const W = m.size.w, H = m.size.h, src = W / H, s = m.subject;
+  const cw = ratio >= src ? 1 : ratio / src, ch = ratio >= src ? src / ratio : 1, pack = (r, score, keeps) => ({ rect: r, px: { x: Math.round(r.x * W), y: Math.round(r.y * H), w: Math.round(r.w * W), h: Math.round(r.h * H) }, score, keepsSubject: keeps });
+  if (!s) return pack({ x: (1 - cw) / 2, y: (1 - ch) / 2, w: cw, h: ch }, null, true);
+  const scoreOf = makeScorer(m), spots = [[1 / 3, 1 / 3], [2 / 3, 1 / 3], [1 / 3, 2 / 3], [2 / 3, 2 / 3], [0.5, 0.5], [0.382, 0.5], [0.618, 0.5], [0.5, 0.382], [0.5, 0.618]];
+  let best = null;
+  for (const k of [1, 0.9, 0.8, 0.7, 0.6, 0.5]) {
+    const w = cw * k, h = ch * k;
+    for (const [px, py] of spots) {
+      const r = { x: clamp(s.cx - px * w, 0, 1 - w), y: clamp(s.cy - py * h, 0, 1 - h), w, h }, sc = scoreOf(r); if (sc < 0) continue;
+      const adj = sc + 0.03 * k; if (!best || adj > best.adj) best = { r, adj, sc };
+    }
+  }
+  if (best) return pack(best.r, Math.round(best.sc * 100), true);
+  // the subject is too big for this shape: take the biggest crop centred on it and say it cuts the subject
+  return pack({ x: clamp(s.cx - cw / 2, 0, 1 - cw), y: clamp(s.cy - ch / 2, 0, 1 - ch), w: cw, h: ch }, null, false);
+}

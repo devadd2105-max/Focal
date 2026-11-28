@@ -16,11 +16,21 @@ A photo coach that runs entirely in your browser. Drop in a photo and Focal chec
 - **Crops and straighten:** tested crop suggestions with a preview, and a one-click straighten that crops to the largest clean rectangle.
 - **Your goal:** say what you are trying to achieve (free text or chips). Findings are re-weighted and some "faults" are marked as deliberate, such as crushed shadows in a silhouette.
 
+- **Before and after:** every edit (straighten, crop, fix white balance) opens a draggable before/after slider, and the edited photo can be saved.
+- **Crop to a ratio:** one tap for 1:1, 4:5, 9:16, 16:9, 2:3, 3:2, A4 and more. The crop keeps the subject whole and on a strong point.
+- **Cull a shoot:** drop 3 to 30 photos and Focal ranks them, groups near-duplicates (perceptual hash), and flags soft, badly exposed or tilted frames. It cannot see closed eyes or expressions.
+- **Compare two shots:** side by side, with a plain explanation of why one scores higher.
+- **Sharpness map and dust spots:** a soft-to-sharp heat map of the frame, and rings around isolated dark round blobs in smooth areas that look like sensor dust.
+- **Colour tools:** white-balance advice with a one-click neutral preview, and a colour-blind preview (protan, deutan, tritan) with a check of whether the subject still stands out.
+- **Progress over time:** optional. Scores and flagged problems are kept in this browser only (numbers and file names, never pictures) and compared across your recent photos.
+- **More file types:** HEIC opens where the browser decodes it (Safari does; Chrome on Android does not). Camera RAW (DNG, CR2, NEF, ARW and others) opens from the full-size JPEG preview inside the file, not the raw sensor data.
+- **Works offline:** a service worker caches the app after the first visit, so it can be installed on a phone or tablet and used with no connection.
+
 Every finding is labelled **measured** (read from pixels) or **estimate** (a rule of thumb that can be wrong).
 
 ## Limits
 
-Focal is a rule engine with image maths, not a model. It reads your goal by matching keywords. It cannot judge emotion, story, originality, S-curves, juxtaposition or scale, so a low score does not mean a bad photograph.
+Focal is a rule engine with image maths, not a model. It reads your goal by matching keywords. It cannot judge emotion, story, originality, S-curves, juxtaposition or scale, so a low score does not mean a bad photograph. Dust spots are only possible spots. Ranking a shoot cannot see closed eyes, expressions or the decisive moment. Colour-blind previews are simulations, not a clinical test. HEIC needs a browser that can decode it, and RAW files are read through their embedded JPEG preview.
 
 ## Run it
 
@@ -30,11 +40,11 @@ No build step.
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000. Run the tests with `node --test tests/*.test.mjs` (Node 20 or later).
+Then open http://localhost:8000. Run the tests with `node --test tests/*.test.mjs` (Node 20 or later). `tests/regression.test.mjs` is a fixed set of reference photos with the findings each must and must not raise.
 
 ## How it is built
 
-Plain ES modules. `js/analyze.js` measures a photo, `js/geometry.js` finds lines, symmetry and space, `js/checks.js` turns measurements into findings and scores, `js/intent.js` reads goals, `js/settings.js` handles camera settings, `js/crops.js` suggests crops, `js/app.js` and `js/overlay.js` are the interface. Images are `{ w, h, data }` RGBA objects so the same code runs in the browser and in the tests.
+Plain ES modules. `js/analyze.js` measures a photo, `js/geometry.js` finds lines, symmetry and space, `js/checks.js` turns measurements into findings and scores, `js/intent.js` reads goals, `js/settings.js` handles camera settings, `js/crops.js` suggests crops, `js/extras.js` (dust, white balance, colour-blind preview, duplicate hashing, ranking, comparing, RAW previews), `js/history.js` (local progress), `js/multi.js` (several photos at once), `js/app.js` and `js/overlay.js` are the interface. Images are `{ w, h, data }` RGBA objects so the same code runs in the browser and in the tests.
 
 ## Licence
 

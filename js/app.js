@@ -5,9 +5,11 @@ import { playbookHtml, eyeCard, workingCard, histogramCard } from './guide.js';
 import { parseExif, formatShutter } from './exif.js';
 import { GOALS, GOAL_BY_ID, parseIntent, suggestGoal } from './intent.js';
 import { describeSettings, settingsFromForm, SETTINGS_IDS } from './settings.js';
-import { suggestCrops, straightenSize } from './crops.js';
+import { suggestCrops, straightenSize, cropForRatio, RATIOS } from './crops.js';
+import { dustSpots, whiteBalance, applyGains, simulateCB, cbSeparation, CB, embeddedJpeg, RAW_EXT, isHeic } from './extras.js';
+import * as hist from './history.js';
 import { SAMPLES } from './scenes.js';
-import { draw, drawHist, zebraCanvas, focusCanvas } from './overlay.js';
+import { draw, drawHist, zebraCanvas, focusCanvas, heatCanvas } from './overlay.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,13 +22,19 @@ const S = {
   settingsSource: 'none',
   picked: new Set(), text: '',
   m: null, ev: null, assets: {},
-  ov: { grid: 'off', subject: false, lines: false, horizon: false, focus: false, zebra: false, space: false, crop: null },
+  ov: { grid: 'off', subject: false, lines: false, horizon: false, focus: false, zebra: false, space: false, heat: false, dust: false, crop: null },
+  cmp: false, cb: 'off', ratio: null,
   crops: [], token: 0,
 };
 
 /* ----------------------------------------------------------- notices */
 function notice(msg) { const n = $('notice'); n.textContent = msg || ''; n.hidden = !msg; }
 function busy(on) { $('busy').hidden = !on; }
+let toastT;
+export function toast(msg) {
+  let t = $('toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); }
+  t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 7000);
+}
 
 /* ------------------------------------------------------------- intent */
 function buildChips() {
@@ -63,19 +71,41 @@ async function decode(file) {
   try { const img = new Image(); img.decoding = 'async'; img.src = url; await img.decode(); return img; } finally { setTimeout(() => URL.revokeObjectURL(url), 5000); }
 }
 
+const PICTURE = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i;
+export const looksOpenable = (f) => /^image\//.test(f.type) || PICTURE.test(f.name) || RAW_EXT.test(f.name);
+
+/** Opens any supported file. Returns { bmp, exifBuf, via } or throws an Error whose message is safe to show. */
+export async function openBitmap(file) {
+  if (RAW_EXT.test(file.name)) {
+    const jpg = embeddedJpeg(await file.arrayBuffer());
+    if (!jpg) throw new Error('This RAW file has no full-size preview inside it. Export a JPEG from your RAW editor and open that.');
+    const blob = new Blob([jpg], { type: 'image/jpeg' });
+    return { bmp: await decode(blob), exifBuf: jpg.buffer.slice(jpg.byteOffset, jpg.byteOffset + Math.min(jpg.length, 262144)), via: 'the preview built into the RAW file' };
+  }
+  const head = new Uint8Array(await file.slice(0, 16).arrayBuffer()), heic = isHeic(file.name, file.type, head);
+  try { return { bmp: await decode(file), exifBuf: /jpe?g/i.test(file.type + file.name) ? await file.slice(0, 262144).arrayBuffer() : null, via: heic ? 'HEIC' : '' }; }
+  catch (e) {
+    if (heic) throw new Error('This browser cannot open HEIC photos. Safari on iPhone, iPad and Mac can. On Android, set the camera to JPEG or share the photo as a JPEG.');
+    throw e;
+  }
+}
+
 async function loadFile(file) {
   if (!file) return;
   notice('');
-  if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(file.name)) return notice('That does not look like a picture. Choose a JPEG, PNG or WebP file.');
+  if (!looksOpenable(file)) return notice('That does not look like a picture. Choose a JPEG, PNG, WebP, HEIC or camera RAW file.');
   if (file.size > MAX_BYTES) return notice('That file is over 60 MB. Export a smaller copy and try again.');
   const token = ++S.token; busy(true); $('empty').hidden = true;
   try {
-    const [bmp, exifBuf] = await Promise.all([decode(file), /jpe?g/i.test(file.type + file.name) ? file.slice(0, 262144).arrayBuffer() : null]);
+    const { bmp, exifBuf, via } = await openBitmap(file);
     if (token !== S.token) return;
     const settings = exifBuf ? safe(() => parseExif(exifBuf)) : null;
     await start(canvasFrom(bmp, KEEP_SIDE), settings, file.name);
+    if (via && via !== 'HEIC') toast(`Opened from ${via}. Results come from that preview, not the raw sensor data.`);
+    else if (via === 'HEIC') toast('HEIC photos open here, but their camera settings are not read. Type them in the Camera settings tab for that advice.');
   } catch (e) {
-    console.error(e); busy(false); $('empty').hidden = !!S.m; notice('Focal could not open that file. Export it as a JPEG or PNG and try again.');
+    console.error(e); busy(false); $('empty').hidden = !!S.m;
+    const msg = /^(This|Focal)/.test(e.message) ? e.message : 'Focal could not open that file. Export it as a JPEG or PNG and try again.'; notice(msg); toast(msg);
   }
 }
 const safe = (fn) => { try { return fn(); } catch { return null; } };
@@ -98,9 +128,10 @@ async function analyseCurrent(token, fresh) {
   if (token !== S.token) return;
   S.m = analyze(rgbaOf(S.cur.canvas));
   S.assets = {};
-  if (fresh) for (const k of ['subject', 'lines', 'horizon', 'focus', 'zebra', 'space']) S.ov[k] = false;
+  if (fresh) for (const k of ['subject', 'lines', 'horizon', 'focus', 'zebra', 'space', 'heat', 'dust']) S.ov[k] = false;
   busy(false); $('result').hidden = false; enterWorkspace();
   refresh(true);
+  if (fresh) { try { hist.record(localStorage, S.orig.name, S.ev); } catch { /* storage blocked */ } renderProgress(); }
   if (fresh) $('result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 }
 
@@ -175,9 +206,9 @@ function renderPanels() {
   $('p-comp').innerHTML = `${pl ? `<div class="setcard"><h4>Where the subject sits</h4><p class="srcnote">How closely the main subject matches each classic placement (100 is exact). Turn on Subject and a grid to see it.</p><div class="fits">${fitRows}</div></div>` : '<p>No clear main subject was found, so placement was not checked.</p>'}${cards(group('comp')) || '<p>No composition problems found.</p>'}`;
   // light and colour
   const c = m.colour;
-  $('p-light').innerHTML = `<div class="setcard"><h4>Exposure</h4><div class="meter">${meterSvg(m.light.evMid)}</div></div>${histogramCard(r.histogram)}${cards([...group('light'), ...group('colour')])}${c.palette.length ? `<h3>Main colours</h3><div class="palette" role="img" aria-label="Main colours of the photo">${c.palette.map((q) => `<i style="background:${q.hex};flex:${Math.max(q.share, 0.02)}"></i>`).join('')}</div><p class="pal-l">${c.palette.map((q) => esc(q.hex)).join(' ')}</p><p>Colour scheme: ${esc(c.harmony)}. Average saturation ${Math.round(c.sat * 100)}%.</p>` : ''}`;
+  $('p-light').innerHTML = `<div class="setcard"><h4>Exposure</h4><div class="meter">${meterSvg(m.light.evMid)}</div></div>${histogramCard(r.histogram)}${cards([...group('light'), ...group('colour')])}${wbCard()}${cbCard()}${c.palette.length ? `<h3>Main colours</h3><div class="palette" role="img" aria-label="Main colours of the photo">${c.palette.map((q) => `<i style="background:${q.hex};flex:${Math.max(q.share, 0.02)}"></i>`).join('')}</div><p class="pal-l">${c.palette.map((q) => esc(q.hex)).join(' ')}</p><p>Colour scheme: ${esc(c.harmony)}. Average saturation ${Math.round(c.sat * 100)}%.</p>` : ''}`;
   // focus
-  $('p-focus').innerHTML = `${cards(group('focus')) || '<p>No sharpness problems found.</p>'}<p>Turn on <b>Focus</b> over the photo to see the sharpest areas in cyan.</p>`;
+  $('p-focus').innerHTML = `${cards(group('focus')) || '<p>No sharpness problems found.</p>'}<div class="setcard"><h4>See where it is sharp</h4><p class="srcnote"><b>Focus</b> outlines the sharpest edges in cyan. <b>Sharpness map</b> colours every part of the frame from soft (red) to sharp (blue), so you can see exactly where the focus landed.</p><div class="row"><button type="button" class="btn ghost small" data-show="heat">Show sharpness map</button><button type="button" class="btn ghost small" data-show="focus">Show focus edges</button></div></div>${dustCard()}`;
   // settings
   renderSettings(F.filter((f) => SETTINGS_IDS.includes(f.id)));
   // crops
@@ -217,16 +248,31 @@ document.addEventListener('click', (e) => {
 });
 
 /* crops */
+function ratioOut() {
+  if (!S.ratio) return '';
+  const r = RATIOS.find((x) => x.id === S.ratio), c = cropForRatio(S.m, r.r); S.ratioCrop = c;
+  return `<p class="srcnote"><b>${esc(r.label)}</b>: ${c.px.w} × ${c.px.h} px.${c.keepsSubject ? '' : ' This shape cannot hold your whole subject, so it would cut into it.'}${c.score != null ? ` Composition score of the crop: ${c.score}/100.` : ''}</p><div class="row"><button type="button" class="btn small" data-applyratio>Apply crop</button><button type="button" class="btn ghost small" data-hideratio>Hide preview</button></div>`;
+}
+function ratioBlock() {
+  return `<div class="setcard"><h4>Crop to a ratio</h4><p class="srcnote">One tap gives an exact shape, placed to keep your subject whole and on a strong point. Use it for Instagram, stories, prints or screens. Shown on the photo until you apply it.</p><div class="chips" id="ratios" role="group" aria-label="Crop shapes">${RATIOS.map((r) => `<button type="button" class="chip" data-ratio="${r.id}" aria-pressed="${S.ratio === r.id}">${esc(r.label)}</button>`).join('')}</div><div id="ratioout">${ratioOut()}</div></div>`;
+}
 function renderCrops() {
   const el = $('p-crops');
-  if (!S.crops.length) { el.innerHTML = '<p>No crop clearly improves this photo. That is a good sign: the framing already works, or there is no single clear subject to build a crop around.</p>'; return; }
-  el.innerHTML = `<p>Crops tested against placement, balance and what they would cut off. Preview shows the crop on your photo. Nothing is changed until you apply it.</p><div class="crops">${S.crops.map((c, i) => `<div class="crop"><canvas data-crop="${i}" aria-hidden="true"></canvas><div><h4>${esc(c.label)} <span class="gain">+${c.gain}</span></h4><p>This ${esc(c.why)}. Result: ${c.px.w} × ${c.px.h} px.</p></div><div class="act"><button type="button" class="btn ghost small" data-preview="${i}">Preview</button><button type="button" class="btn small" data-apply="${i}">Apply crop</button></div></div>`).join('')}</div>`;
+  if (S.ratio && S.ov.crop == null) S.ratio = null; // the preview was cleared by an edit
+  if (!S.crops.length) { el.innerHTML = ratioBlock() + '<p>No suggested crop clearly improves this photo. That is a good sign: the framing already works, or there is no single clear subject to build a crop around.</p>'; return; }
+  el.innerHTML = ratioBlock() + `<h3>Suggested crops</h3><p>Tested against placement, balance and what they would cut off. Preview shows the crop on your photo. Nothing is changed until you apply it.</p><div class="crops">${S.crops.map((c, i) => `<div class="crop"><canvas data-crop="${i}" aria-hidden="true"></canvas><div><h4>${esc(c.label)} <span class="gain">+${c.gain}</span></h4><p>This ${esc(c.why)}. Result: ${c.px.w} × ${c.px.h} px.</p></div><div class="act"><button type="button" class="btn ghost small" data-preview="${i}">Preview</button><button type="button" class="btn small" data-apply="${i}">Apply crop</button></div></div>`).join('')}</div>`;
   const img = $('photo');
   el.querySelectorAll('canvas[data-crop]').forEach((cv) => {
     const c = S.crops[+cv.dataset.crop].rect, nw = img.naturalWidth, nh = img.naturalHeight, tw = 224, th = Math.round(tw * (c.h * nh) / (c.w * nw));
     cv.width = tw; cv.height = Math.max(1, Math.min(224, th)); cv.getContext('2d').drawImage(img, c.x * nw, c.y * nh, c.w * nw, c.h * nh, 0, 0, cv.width, cv.height);
   });
 }
+document.addEventListener('click', (e) => {
+  const rb = e.target.closest('[data-ratio]');
+  if (rb) { S.ratio = S.ratio === rb.dataset.ratio ? null : rb.dataset.ratio; document.querySelectorAll('[data-ratio]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.ratio === S.ratio)); $('ratioout').innerHTML = ratioOut(); S.ov.crop = S.ratio ? S.ratioCrop.rect : null; redraw(); $('frame').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  if (e.target.closest('[data-applyratio]') && S.ratioCrop) applyCrop(S.ratioCrop.rect);
+  if (e.target.closest('[data-hideratio]')) { S.ratio = null; S.ov.crop = null; renderCrops(); redraw(); }
+});
 document.addEventListener('click', (e) => {
   const pv = e.target.closest('[data-preview]'), ap = e.target.closest('[data-apply]');
   if (pv) { const i = +pv.dataset.preview, on = S.ov.crop !== S.crops[i].rect; S.ov.crop = on ? S.crops[i].rect : null; el_pv(on, pv); redraw(); $('frame').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
@@ -236,7 +282,7 @@ function el_pv(on, btn) { document.querySelectorAll('[data-preview]').forEach((b
 
 /* --------------------------------------------------------- edits */
 async function editTo(canvas) {
-  const token = ++S.token, old = S.cur; S.ov.crop = null;
+  const token = ++S.token, old = S.cur; S.ov.crop = null; S.ratio = null; S.cmp = true;
   const url = await toUrl(canvas); if (old !== S.orig) URL.revokeObjectURL(old.url);
   S.cur = { canvas, url }; await analyseCurrent(token, false);
 }
@@ -248,12 +294,93 @@ function straighten(deg) {
   const src = S.cur.canvas, { w, h } = straightenSize(src.width, src.height, deg), W = Math.max(1, Math.floor(w)), H = Math.max(1, Math.floor(h)), c = document.createElement('canvas');
   c.width = W; c.height = H; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.translate(W / 2, H / 2); g.rotate(deg * Math.PI / 180); g.drawImage(src, -src.width / 2, -src.height / 2); editTo(c);
 }
-function restore() { const token = ++S.token; if (S.cur !== S.orig) URL.revokeObjectURL(S.cur.url); S.cur = S.orig; S.ov.crop = null; analyseCurrent(token, false); }
+function restore() { S.cmp = false; S.ratio = null; const token = ++S.token; if (S.cur !== S.orig) URL.revokeObjectURL(S.cur.url); S.cur = S.orig; S.ov.crop = null; analyseCurrent(token, false); }
 function save() {
   S.cur.canvas.toBlob((b) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `focal-${(S.orig.name || 'photo').replace(/\.[^.]+$/, '')}.jpg`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }, 'image/jpeg', 0.93);
 }
 $('straighten').addEventListener('click', () => { const f = S.ev.findings.find((x) => x.id === 'horizon' && x.rotate); if (f) straighten(f.rotate); });
 $('restore').addEventListener('click', restore);
+$('compare').addEventListener('click', () => { S.cmp = !S.cmp; syncCompare(); });
+
+/* --------------------------------------------- colour and dust tools */
+function wbCard() {
+  const w = whiteBalance(S.m);
+  return `<div class="setcard"><h4>White balance</h4><p class="srcnote">${esc(w.summary)}</p>${w.advice ? `<p class="srcnote">${esc(w.advice)}</p>` : ''}${w.warning ? `<p class="srcnote warn">${esc(w.warning)}</p>` : ''}${w.neutral ? '' : '<div class="row"><button type="button" class="btn small" id="wbfix">Preview neutral white balance</button></div>'}</div>`;
+}
+function cbNote() {
+  if (S.cb === 'off') return '';
+  const sep = cbSeparation(rgbaOf(S.cur.canvas), S.m.subject, S.cb);
+  if (!sep) return 'No clear main subject was found, so there is nothing to compare against its background.';
+  const kept = Math.round(sep.kept * 100);
+  return sep.blends ? `<b>The subject may blend into its background.</b> Only ${kept}% of its colour difference survives for this kind of colour vision. Add brightness contrast, not only a colour change.` : `The subject still stands out: ${Math.min(kept, 100)}% of its colour difference from the background is kept.`;
+}
+function cbCard() {
+  const opts = [['off', 'Normal vision'], ...Object.entries(CB).map(([k, v]) => [k, v.label])];
+  return `<div class="setcard"><h4>Colour-blind preview</h4><p class="srcnote">About 1 in 12 men see colour differently. Preview your picture the way they might, to check it still reads.</p><label class="sel"><span>View as</span><select id="cbsel">${opts.map(([k, l]) => `<option value="${k}" ${S.cb === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label><p class="srcnote" id="cbnote">${cbNote()}</p></div>`;
+}
+function dustCard() {
+  return `<div class="setcard"><h4>Dust spots</h4><p class="srcnote">Sensor dust shows as small, dark, round blobs in smooth areas such as sky. Focal rings isolated ones. They are only possible spots, so check at 100% before cleaning anything.</p><div class="row"><button type="button" class="btn ghost small" data-show="dust">Look for dust spots</button></div><p class="srcnote" id="dustnote"></p></div>`;
+}
+function ensureDust() {
+  if (!S.ov.dust || S.assets.dust) return;
+  const d = dustSpots(rgbaOf(S.cur.canvas), S.m.noise.sigma || 0); S.assets.dust = d;
+  const note = d.usable ? (d.count ? `${d.count} possible spot${d.count === 1 ? '' : 's'} ringed on the photo.` : 'No dust-like spots found in the smooth areas.') : 'This photo has too little smooth area (sky, a plain wall) to look for dust reliably.';
+  if (!d.usable) { S.ov.dust = false; syncTools(); }
+  const n = $('dustnote'); if (n) n.textContent = note; toast(note);
+}
+function applyCb() {
+  let cv = $('cbview');
+  if (S.cb === 'off' || S.cmp) { if (cv) cv.hidden = true; return; }
+  if (!cv) { cv = document.createElement('canvas'); cv.id = 'cbview'; cv.setAttribute('aria-hidden', 'true'); $('frame').insertBefore(cv, $('overlay')); }
+  const c = canvasFrom(S.cur.canvas, 1400), im = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height), sim = simulateCB({ w: c.width, h: c.height, data: im.data }, S.cb);
+  cv.width = c.width; cv.height = c.height; cv.getContext('2d').putImageData(new ImageData(sim.data, sim.w, sim.h), 0, 0); cv.hidden = false;
+}
+function fixColour() {
+  const src = S.cur.canvas, d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, src.width, src.height);
+  const out = applyGains({ w: src.width, h: src.height, data: d.data }, whiteBalance(S.m).gains), c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height; c.getContext('2d').putImageData(new ImageData(out.data, out.w, out.h), 0, 0); editTo(c);
+}
+document.addEventListener('click', (e) => { if (e.target.id === 'wbfix') fixColour(); });
+document.addEventListener('change', (e) => { if (e.target.id === 'cbsel') { S.cb = e.target.value; S.cmp = false; syncCompare(); const n = $('cbnote'); if (n) n.innerHTML = cbNote(); } });
+
+/* ------------------------------------------------ before and after */
+function ensureCmp() {
+  let c = $('cmp'); if (c) return c;
+  c = document.createElement('div'); c.id = 'cmp'; c.hidden = true;
+  c.innerHTML = '<img id="cmp-before" alt="Your original photo, before the edit" draggable="false"><input type="range" id="cmp-r" min="0" max="100" step="1" value="50" aria-label="Compare before and after. Move the slider left or right."><div class="cmp-h" aria-hidden="true"><i></i></div><span class="cmp-l b" aria-hidden="true">Before</span><span class="cmp-l a" aria-hidden="true">After</span>';
+  $('frame').append(c); $('cmp-r').addEventListener('input', (e) => setCmp(+e.target.value)); setCmp(50); return c;
+}
+function setCmp(v) { $('cmp-before').style.clipPath = `inset(0 ${100 - v}% 0 0)`; c_h().style.left = v + '%'; $('cmp-r').value = v; }
+const c_h = () => document.querySelector('#cmp .cmp-h');
+function syncCompare() {
+  const edited = S.cur !== S.orig, on = edited && S.cmp, c = ensureCmp();
+  c.hidden = !on; $('overlay').style.visibility = on ? 'hidden' : ''; if (on) { $('cmp-before').src = S.orig.url; setCmp(+$('cmp-r').value || 50); }
+  const b = $('compare'); b.hidden = !edited; b.setAttribute('aria-pressed', on);
+  applyCb();
+}
+
+/* -------------------------------------------------- progress over time */
+function spark(vals) {
+  if (vals.length < 2) return '';
+  const W = 460, H = 70, x = (i) => 8 + (i / (vals.length - 1)) * (W - 16), y = (v) => H - 8 - (v / 100) * (H - 16);
+  return `<svg viewBox="0 0 ${W} ${H}" class="spark" role="img" aria-label="Overall score of your last ${vals.length} photos, from ${vals[0]} to ${vals[vals.length - 1]}"><polyline fill="none" stroke="#4f9bff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"/>${vals.map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.6" fill="#4f9bff"/>`).join('')}</svg>`;
+}
+function renderProgress() {
+  const el = $('p-progress'); if (!el) return;
+  let h; try { h = hist.load(localStorage); } catch { h = { on: false, entries: [] }; }
+  if (!h.on) { el.innerHTML = `<div class="setcard"><h4>Track my progress</h4><p class="srcnote">Focal can remember the scores of each photo you check and which problems it flagged, then show how you are improving, for example "tilted horizons are down 60%". It stays in this browser: only numbers and file names are saved, never your pictures, and nothing is uploaded. You can clear it any time.</p><div class="row"><button type="button" class="btn small" id="trackon">Turn on tracking</button></div></div>`; return; }
+  const t = hist.trends(h.entries);
+  el.innerHTML = `<div class="setcard"><h4>Your progress</h4><p class="srcnote">${h.entries.length} photo${h.entries.length === 1 ? '' : 's'} saved on this device.</p>${t.ready ? `${spark(t.series)}<p class="srcnote">Average score: <b>${t.recentMean}</b> over your last ${t.k} photos, against ${t.earlierMean} for the ${t.k} before (${t.overallDelta >= 0 ? '+' : ''}${t.overallDelta}).</p>${t.lines.length ? `<ul class="trend">${t.lines.map((l) => `<li class="${l.kind}"><span aria-hidden="true">${l.kind === 'better' ? '▲' : '▼'}</span> ${esc(l.text)}</li>`).join('')}</ul>` : '<p class="srcnote">No problem has clearly changed yet. Trends appear once a flag shows up in at least two photos.</p>'}` : `<p class="srcnote">Check ${t.need} more photo${t.need === 1 ? '' : 's'} and your trends will appear.</p>${spark(h.entries.map((e) => e.overall))}`}<div class="row"><button type="button" class="btn ghost small" id="trackoff">Turn off</button><button type="button" class="btn ghost small" id="trackclear">Clear history</button></div></div>`;
+}
+document.addEventListener('click', (e) => {
+  const id = e.target.id; if (!['trackon', 'trackoff', 'trackclear'].includes(id)) return;
+  try {
+    if (id === 'trackon') { if (!hist.setOn(localStorage, true)) return toast('This browser is blocking saved data, so tracking cannot be turned on.'); if (S.ev) hist.record(localStorage, S.orig.name, S.ev); }
+    if (id === 'trackoff') hist.setOn(localStorage, false);
+    if (id === 'trackclear') hist.clear(localStorage);
+  } catch { toast('This browser is blocking saved data.'); }
+  renderProgress();
+});
 
 /* ------------------------------------------------- viewer controls */
 function syncTools() {
@@ -266,12 +393,13 @@ function syncTools() {
   sv.hidden = S.cur === S.orig;
   document.querySelectorAll('[data-ov="horizon"]').forEach((b) => (b.disabled = !S.m.lines.horizon));
   document.querySelector('[data-ov="subject"]').disabled = !S.m.subject;
+  syncCompare();
 }
 $('gridsel').addEventListener('change', (e) => { S.ov.grid = e.target.value; redraw(); });
-document.querySelectorAll('.tgl').forEach((b) => b.addEventListener('click', () => { S.ov[b.dataset.ov] = !S.ov[b.dataset.ov]; syncTools(); redraw(); }));
+document.querySelectorAll('.tgl').forEach((b) => b.addEventListener('click', () => { S.ov[b.dataset.ov] = !S.ov[b.dataset.ov]; S.cmp = false; syncTools(); redraw(); }));
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-show]'); if (!b) return;
-  const k = b.dataset.show; if (k === 'grid') S.ov.grid = 'thirds'; else S.ov[k] = true;
+  const k = b.dataset.show; S.cmp = false; if (k === 'grid') S.ov.grid = 'thirds'; else S.ov[k] = true;
   syncTools(); redraw(); $('frame').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 });
 
@@ -288,7 +416,7 @@ function enterWorkspace() {
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || !S.m) return;
   const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-  const k = e.key.toLowerCase(), map = { j: 'zebra', o: 'subject', h: 'horizon', f: 'focus', e: 'space', n: 'lines' };
+  const k = e.key.toLowerCase(), map = { j: 'zebra', o: 'subject', h: 'horizon', f: 'focus', e: 'space', n: 'lines', p: 'heat', d: 'dust' };
   if (k === 'g') { const o = ['off', 'thirds', 'golden', 'diagonal']; const opts = [...$('gridsel').options].map((x) => x.value); const i = opts.indexOf(S.ov.grid); S.ov.grid = opts[(i + 1) % opts.length]; }
   else if (k === 'l') { document.body.classList.toggle('lights-out'); return; }
   else if (map[k]) { const b = document.querySelector(`[data-ov="${map[k]}"]`); if (b && b.disabled) return; S.ov[map[k]] = !S.ov[map[k]]; }
@@ -300,6 +428,8 @@ function redraw() {
   if (!S.m) return; const cv = $('overlay');
   if (S.ov.zebra && !S.assets.zebra) S.assets.zebra = zebraCanvas(downWork());
   if (S.ov.focus && !S.assets.focus) S.assets.focus = focusCanvas(S.m);
+  if (S.ov.heat && !S.assets.heat) S.assets.heat = heatCanvas(S.m);
+  ensureDust();
   draw(cv, S.m, S.ev, S.ov, S.assets);
 }
 function downWork() { const c = canvasFrom(S.cur.canvas, 360), d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height); return { w: c.width, h: c.height, data: d.data }; }
@@ -313,11 +443,12 @@ function renderLcd() {
 }
 
 /* ------------------------------------------------------------ tabs */
-const TABS = ['overview', 'comp', 'light', 'focus', 'set', 'crops', 'tech'];
+const TABS = ['overview', 'comp', 'light', 'focus', 'set', 'crops', 'progress', 'tech'];
 function selectTab(id, focus = true) {
   for (const t of TABS) { const sel = t === id, b = $('t-' + t); b.setAttribute('aria-selected', sel); b.tabIndex = sel ? 0 : -1; $('p-' + t).hidden = !sel; }
   if (focus) $('t-' + id).focus();
   if (id === 'crops') renderCrops();
+  if (id === 'progress') renderProgress();
 }
 $('tabs').addEventListener('click', (e) => { const b = e.target.closest('[role=tab]'); if (b) selectTab(b.id.slice(2), false); });
 $('tabs').addEventListener('keydown', (e) => {
@@ -327,12 +458,29 @@ $('tabs').addEventListener('keydown', (e) => {
 });
 
 /* ------------------------------------------------ input sources */
-$('file').addEventListener('change', (e) => { loadFile(e.target.files[0]); e.target.value = ''; });
+function takeFiles(list) {
+  const files = [...(list || [])].filter(looksOpenable);
+  if (files.length >= 2) return openMulti(files);
+  if (files[0]) loadFile(files[0]);
+}
+let multi;
+async function openMulti(files) {
+  multi ||= (await import('./multi.js')).initMulti({ openBitmap, canvasFrom, rgbaOf, currentGoals: () => currentGoals().goals, openSingle: (f) => { multi.hide(); loadFile(f); }, toast, esc, looksOpenable });
+  multi.show(files);
+}
+$('file').addEventListener('change', (e) => { takeFiles(e.target.files); e.target.value = ''; });
+$('open-series').addEventListener('click', () => $('series-file').click());
+$('open-compare').addEventListener('click', () => $('compare-file').click());
+$('series-file').addEventListener('change', (e) => { const f = [...e.target.files].filter(looksOpenable); e.target.value = ''; if (f.length < 3) return toast('Choose at least 3 photos to rank a set. For two photos, use Compare two shots.'); openMulti(f); });
+$('compare-file').addEventListener('change', (e) => { const f = [...e.target.files].filter(looksOpenable); e.target.value = ''; if (f.length !== 2) return toast('Choose exactly 2 photos to compare.'); openMulti(f); });
 const drop = $('drop');
 ['dragenter', 'dragover'].forEach((t) => window.addEventListener(t, (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); drop.classList.add('over'); } }));
 ['dragleave', 'drop'].forEach((t) => window.addEventListener(t, (e) => { if (t === 'drop' || e.target === document.documentElement || !e.relatedTarget) drop.classList.remove('over'); }));
-window.addEventListener('drop', (e) => { const f = e.dataTransfer?.files?.[0]; if (f) { e.preventDefault(); loadFile(f); } });
+window.addEventListener('drop', (e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); takeFiles(e.dataTransfer.files); } });
 window.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type)); if (f) { e.preventDefault(); loadFile(f); } });
+
+/* works offline once opened, and can be installed on a phone or tablet */
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 $('drop').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
 
 /* --------------------------------------------------------- samples */

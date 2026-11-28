@@ -22,6 +22,17 @@ export function focusCanvas(m) {
   return maskCanvas(w, h, (o) => { for (let i = 0; i < mask.length; i++) if (mask[i]) { const j = i * 4; o[j] = 95; o[j + 1] = 212; o[j + 2] = 196; o[j + 3] = 235; } });
 }
 
+/** Sharpness map: every tile of the photo coloured from soft (red) through amber to sharp (blue). */
+export function heatCanvas(m) {
+  const T = m.sharp.T, t = m.sharp.tiles, top = Math.max(m.sharp.p90, 1e-3);
+  return maskCanvas(T, T, (o) => {
+    for (let i = 0; i < T * T; i++) {
+      const v = Math.min(1, t[i] / top), j = i * 4, c = v < 0.5 ? [255, 107, 125, 0.5 + (0.5 - v)] : v < 0.8 ? [255, 184, 74, 0.55] : [79, 155, 255, 0.5];
+      o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; o[j + 3] = Math.round(Math.min(c[3], 0.78) * 255 * (v < 0.04 ? 0.5 : 0.62));
+    }
+  });
+}
+
 function line(g, x0, y0, x1, y1) { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
 function tag(g, text, x, y, color, W, H) {
   g.font = '700 13px ui-sans-serif, system-ui, sans-serif';
@@ -49,6 +60,13 @@ export function draw(canvas, m, ev, state, assets) {
   }
   if (state.zebra && assets.zebra) { g.imageSmoothingEnabled = false; g.drawImage(assets.zebra, 0, 0, W, H); g.imageSmoothingEnabled = true; }
   if (state.focus && assets.focus) { g.imageSmoothingEnabled = false; g.drawImage(assets.focus, 0, 0, W, H); g.imageSmoothingEnabled = true; }
+
+  if (state.heat && assets.heat) { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(assets.heat, 0, 0, W, H); }
+  if (state.dust && assets.dust) {
+    g.strokeStyle = AMBER; g.lineWidth = 2.5; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 3;
+    for (const d of assets.dust.spots) { g.beginPath(); g.arc(X(d.x), Y(d.y), Math.max(10, X(d.r) * 2.4), 0, 7); g.stroke(); }
+    g.shadowBlur = 0; if (assets.dust.spots[0]) tag(g, `${assets.dust.count} possible dust spot${assets.dust.count === 1 ? '' : 's'}`, 10, 10, AMBER, W, H);
+  }
 
   const grid = state.grid;
   if (grid && grid !== 'off') {
