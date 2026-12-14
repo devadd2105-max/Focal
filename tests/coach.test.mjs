@@ -110,3 +110,16 @@ test('spectrum finds a regular pattern, channels and Lab', async () => {
   assert.equal(channelValue('bit7', 200, 200, 200), 255);
   assert.ok(Math.abs(rgbToLab(255, 255, 255)[0] - 100) < 0.1);
 });
+
+test('a question for Ask Focal is sent with the prompt, and only when one is typed', () => {
+  assert.match(buildPrompt({ question: 'Why is it flat?' }), /photographer asks: "Why is it flat\?"/);
+  assert.doesNotMatch(buildPrompt({}), /photographer asks/);
+});
+
+test('the Library search matches name, note and problem titles', async () => {
+  const { matches } = await import('../js/library.js');
+  const row = { name: 'harbour.jpg', note: 'slow shutter', kind: 'landscape', fix: [{ title: 'Horizon is tilted' }], goalLabels: ['Street'], savedAt: 0 };
+  assert.ok(matches(row, 'harbour tilted'));
+  assert.ok(matches(row, 'SHUTTER street'));
+  assert.ok(!matches(row, 'portrait'));
+});

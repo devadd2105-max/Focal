@@ -6,7 +6,10 @@ import { verdictText, judgeView, playbookFor } from './knowledge.js';
 import { evaluate, GROUP_LABEL } from './checks.js';
 import { playbookHtml, eyeCard, workingCard, histogramCard } from './guide.js';
 import { parseExif, formatShutter, formatDate, shootingMode } from './exif.js';
-import { GOALS, GOAL_BY_ID, parseIntent, suggestGoal } from './intent.js';
+import { GOAL_BY_ID, GOAL_SECTIONS, FOCUS_AREAS, parseIntent, suggestGoal } from './intent.js';
+import * as library from './library.js';
+import './display.js';
+import { legendFor } from './legend.js';
 import { describeSettings, settingsFromForm, SETTINGS_IDS } from './settings.js';
 import { suggestCrops, straightenSize, cropForRatio, RATIOS } from './crops.js';
 import { dustSpots, whiteBalance, applyGains, simulateCB, cbSeparation, CB, embeddedJpeg, RAW_EXT, isHeic } from './extras.js';
@@ -29,16 +32,16 @@ const S = {
   cur: null,        // working copy { canvas, url }  (differs from orig after straighten or crop)
   settings: null,   // EXIF settings or form settings
   settingsSource: 'none',
-  picked: new Set(), text: '',
+  picked: new Set(), focus: new Set(), text: '', staged: null, stageToken: 0,
   m: null, ev: null, assets: {},
-  ov: { grid: 'off', subject: false, lines: false, horizon: false, focus: false, zebra: false, space: false, heat: false, dust: false, crop: null },
+  ov: { grid: 'off', subject: false, suggest: false, lines: false, horizon: false, focus: false, zebra: false, space: false, heat: false, dust: false, crop: null },
   cmp: false, cb: 'off', ratio: null,
   crops: [], token: 0,
 };
 
 /* ----------------------------------------------------------- notices */
 function notice(msg) { const n = $('notice'); n.textContent = msg || ''; n.hidden = !msg; }
-function busy(on) { $('busy').hidden = !on; }
+function busy(on, msg) { if (msg) $('busy-t').textContent = msg; $('busy').hidden = !on; }
 let toastT;
 export function toast(msg) {
   let t = $('toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); }
@@ -47,17 +50,26 @@ export function toast(msg) {
 
 /* ------------------------------------------------------------- intent */
 function buildChips() {
-  $('chips').innerHTML = GOALS.map((g) => `<button type="button" class="chip" data-goal="${g.id}" aria-pressed="false" title="${esc(g.blurb)}">${esc(g.label)}</button>`).join('');
+  const chip = (attr, id, label, title) => `<button type="button" class="chip" ${attr}="${id}" aria-pressed="false"${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</button>`;
+  const group = (n, title, id, inner) => `<div class="goal-group"><p class="chips-l" id="g-${id}"><span>${n}</span>${title}</p><div class="chips" role="group" aria-labelledby="g-${id}">${inner}</div></div>`;
+  $('chips').innerHTML = GOAL_SECTIONS.map((s, i) => group(`0${i + 1}`, s.title, s.id, s.ids.map((id) => chip('data-goal', id, GOAL_BY_ID[id].label, GOAL_BY_ID[id].blurb)).join(''))).join('')
+    + group('03', 'What do you want to improve?', 'focus', FOCUS_AREAS.map((f) => chip('data-focus', f.id, f.label)).join(''));
   $('chips').addEventListener('click', (e) => {
     const b = e.target.closest('.chip'); if (!b) return;
-    const id = b.dataset.goal; S.picked.has(id) ? S.picked.delete(id) : S.picked.add(id);
-    b.setAttribute('aria-pressed', S.picked.has(id)); intentChanged();
+    const set = b.dataset.goal ? S.picked : S.focus, id = b.dataset.goal || b.dataset.focus; set.has(id) ? set.delete(id) : set.add(id);
+    intentChanged();
   });
+  $('auto-goal').addEventListener('click', () => { S.picked.clear(); S.focus.clear(); S.text = ''; $('intent').value = ''; intentChanged(); });
   let t; $('intent').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { S.text = $('intent').value; intentChanged(); }, 250); });
+}
+function syncChips() {
+  document.querySelectorAll('.chip[data-goal]').forEach((x) => x.setAttribute('aria-pressed', S.picked.has(x.dataset.goal)));
+  document.querySelectorAll('.chip[data-focus]').forEach((x) => x.setAttribute('aria-pressed', S.focus.has(x.dataset.focus)));
+  $('auto-goal').setAttribute('aria-pressed', !S.picked.size && !S.focus.size && !S.text.trim());
 }
 function currentGoals() { return parseIntent(S.text, [...S.picked]); }
 function intentChanged() {
-  const p = currentGoals(), r = $('read');
+  const p = currentGoals(), r = $('read'); syncChips();
   r.classList.toggle('warn', p.unknown);
   if (p.matched.length) r.innerHTML = `Judging it as: <b>${p.matched.map((x) => esc(x.label)).join(', ')}</b>`;
   else if (p.unknown) r.textContent = 'No goal recognised yet. Try words like portrait, landscape, street, silhouette, minimal or night, or pick a chip.';
@@ -100,25 +112,66 @@ export async function openBitmap(file) {
   }
 }
 
-async function loadFile(file) {
+async function loadFile(file, { direct = false } = {}) {
   if (!file) return;
+  if (location.hash === '#library') location.hash = 'studio';
   notice('');
   if (!looksOpenable(file)) return notice('That does not look like a picture. Choose a JPEG, PNG, WebP, HEIC or camera RAW file.');
   if (file.size > MAX_BYTES) return notice('That file is over 60 MB. Export a smaller copy and try again.');
-  const token = ++S.token; busy(true); $('empty').hidden = true;
+  const token = ++S.stageToken; busy(true, 'Opening your photo…');
   try {
     const { bmp, exifBuf, via } = await openBitmap(file);
-    S.pendingFile = file;
-    if (token !== S.token) return;
+    if (token !== S.stageToken) return;
     const settings = exifBuf ? safe(() => parseExif(exifBuf)) : null;
-    await start(canvasFrom(bmp, KEEP_SIDE), settings, file.name);
-    if (via && via !== 'HEIC') toast(`Opened from ${via}. Results come from that preview, not the raw sensor data.`);
-    else if (via === 'HEIC' && !settings) toast('No camera details were found in this HEIC photo. Type the settings in the Camera tab for that advice.');
+    S.staged = { canvas: canvasFrom(bmp, KEEP_SIDE), settings, via, file, w: bmp.width, h: bmp.height };
+    busy(false);
+    if (direct) await analyseStaged(); else showStage();
   } catch (e) {
-    console.error(e); busy(false); $('empty').hidden = !!S.m;
+    if (token !== S.stageToken) return;
+    console.error(e); busy(false);
     const msg = /^(This|Focal)/.test(e.message) ? e.message : 'Focal could not open that file. Export it as a JPEG or PNG and try again.'; notice(msg); toast(msg);
   }
 }
+
+/* Where the goal panel lives: on the landing page, beside the preview, or folded into the report. */
+function placeIntent(where) {
+  const intent = document.querySelector('section.intent');
+  if (where === 'landing') $('goal-home').append(intent);
+  else if (where === 'stage') $('stage-goals').append(intent);
+  else {
+    let d = document.querySelector('.goalbox');
+    if (!d) { d = document.createElement('details'); d.className = 'goalbox'; d.innerHTML = '<summary>Your goal</summary>'; document.querySelector('.report').insertBefore(d, $('simple')); }
+    d.append(intent);
+  }
+}
+const bytes = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+function showStage() {
+  const s = S.staged, cv = $('stagecv'), small = canvasFrom(s.canvas, 1400);
+  cv.width = small.width; cv.height = small.height; cv.getContext('2d').drawImage(small, 0, 0);
+  const rows = [['File', s.file.name || 'Pasted image'], ['Dimensions', `${s.w} × ${s.h} px`], ['Size', bytes(s.file.size)], ['Camera', s.settings?.camera], ['Note', s.via && s.via !== 'HEIC' ? `Read from ${s.via}` : null]].filter(([, v]) => v);
+  $('stage-meta').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
+  document.body.classList.add('staging'); document.body.classList.remove('has-photo', 'multi-mode', 'lights-out');
+  $('empty').hidden = true; $('result').hidden = true; $('multi').hidden = true; $('stage').hidden = false;
+  placeIntent('stage'); window.scrollTo({ top: 0 }); $('stage-h').focus({ preventScroll: true });
+}
+function closeStage() { S.staged = null; S.stageToken++; document.body.classList.remove('staging'); $('stage').hidden = true; }
+function removeStaged() {
+  closeStage();
+  if (S.m) { document.body.classList.add('has-photo'); $('result').hidden = false; placeIntent('report'); redraw(); }
+  else { $('empty').hidden = false; placeIntent('landing'); $('drop').focus({ preventScroll: true }); }
+}
+async function analyseStaged() {
+  const s = S.staged; if (!s) return;
+  closeStage(); $('empty').hidden = true; S.pendingFile = s.file; const token = ++S.token;
+  try {
+    await start(s.canvas, s.settings, s.file.name);
+    if (token !== S.token) return;
+    if (s.via && s.via !== 'HEIC') toast(`Opened from ${s.via}. Results come from that preview, not the raw sensor data.`);
+    else if (s.via === 'HEIC' && !s.settings) toast('No camera details were found in this HEIC photo. Type the settings in the Camera tab for that advice.');
+  } catch (e) { console.error(e); busy(false); $('empty').hidden = !!S.m; notice('Focal could not analyse that photo. Try a JPEG or PNG copy.'); }
+}
+$('analysebtn').addEventListener('click', analyseStaged);
+$('removebtn').addEventListener('click', removeStaged);
 const safe = (fn) => { try { return fn(); } catch { return null; } };
 
 async function start(canvas, settings, name) {
@@ -133,7 +186,7 @@ async function start(canvas, settings, name) {
 }
 
 async function analyseCurrent(token, fresh) {
-  busy(true);
+  busy(true, 'Measuring light, sharpness and composition…');
   await new Promise((r) => setTimeout(r, 30));
   const photo = $('photo');
   photo.src = S.cur.url; await photo.decode().catch(() => {});
@@ -142,7 +195,7 @@ async function analyseCurrent(token, fresh) {
   // Show the pixel report at once, then deepen it when the on-device models have looked at the picture.
   S.m = analyze(pixels);
   S.assets = {}; S.looking = true;
-  if (fresh) for (const k of ['seen', 'subject', 'lines', 'horizon', 'focus', 'zebra', 'space', 'heat', 'dust']) S.ov[k] = false;
+  if (fresh) for (const k of ['suggest', 'seen', 'subject', 'lines', 'horizon', 'focus', 'zebra', 'space', 'heat', 'dust']) S.ov[k] = false;
   busy(false); $('result').hidden = false; enterWorkspace();
   refresh(!!fresh);
   if (fresh) $('result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
@@ -175,7 +228,7 @@ function renderScore() {
   else if (S.sugg && !S.picked.size && !S.text.trim() && GOAL_BY_ID[S.sugg.id]) {
     const g = GOAL_BY_ID[S.sugg.id]; gl.hidden = false;
     gl.innerHTML = `<b>This could be ${/^[aeiou]/i.test(g.label) ? 'an' : 'a'} ${esc(g.label.toLowerCase())} picture</b> (${esc(S.sugg.why)}). It is only a guess. <button type="button" class="chip" id="acceptsugg">Judge it as ${esc(g.label.toLowerCase())}</button>`;
-    $('acceptsugg').addEventListener('click', () => { S.picked.add(g.id); document.querySelectorAll('.chip[data-goal]').forEach((x) => x.setAttribute('aria-pressed', S.picked.has(x.dataset.goal))); intentChanged(); });
+    $('acceptsugg').addEventListener('click', () => { S.picked.add(g.id); intentChanged(); });
   } else gl.hidden = true;
   requestAnimationFrame(() => document.querySelectorAll('#bars .fill').forEach((f) => { f.style.width = f.style.width; }));
 }
@@ -191,11 +244,25 @@ const ICON_PATHS = {
 const gicon = (g) => (ICON_PATHS[g] ? `<svg class="gi" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[g]}</svg>` : '');
 function showBtn(f) { return OV_FOR[f.overlay] ? `<button type="button" class="btn ghost small" data-show="${OV_FOR[f.overlay]}">Show on photo</button>` : ''; }
 
-function renderFirst() {
-  const list = S.ev.fixFirst, el = $('first');
-  if (!list.length) { el.innerHTML = `<h2>Fix first</h2><p class="none">Nothing big stands out. Check the tabs for finer points.</p>`; return; }
-  el.innerHTML = `<h2>Fix first</h2><ol>${list.map((f) => `<li><div><b>${esc(f.title)}</b><p>${esc(f.fix || f.summary)}</p></div>${showBtn(f)}</li>`).join('')}</ol>`;
+function focusList() {
+  const areas = FOCUS_AREAS.filter((a) => S.focus.has(a.id)); if (!areas.length) return null;
+  const groups = new Set(areas.flatMap((a) => a.groups)), settings = S.focus.has('settings');
+  const wanted = (f) => (SETTINGS_IDS.includes(f.id) ? settings : groups.has(f.group));
+  return { areas, list: S.ev.findings.filter((f) => f.state === 'issue' && wanted(f)).sort(order).slice(0, 3) };
 }
+function renderFirst() {
+  const el = $('first'), focus = focusList(), items = (list) => `<ol>${list.map((f) => `<li><div><b>${esc(f.title)}</b><p>${esc(f.fix || f.summary)}</p></div>${showBtn(f)}</li>`).join('')}</ol>`;
+  const rest = S.ev.fixFirst.filter((f) => !focus?.list.some((x) => x.id === f.id));
+  let html = '';
+  if (focus) {
+    const names = focus.areas.map((a) => a.label.toLowerCase()).join(', ');
+    html += `<h2>You asked about ${esc(names)}</h2>${focus.list.length ? items(focus.list) : '<p class="none">The checks found no problem there.</p>'}<p class="focus-links">${focus.areas.map((a) => `<button type="button" class="btn ghost small" data-tab="${a.tab}">Open ${esc(a.label.toLowerCase())}</button>`).join('')}</p>`;
+  }
+  if (!focus) html = `<h2>Fix first</h2>${rest.length ? items(rest) : '<p class="none">Nothing big stands out. Check the tabs for finer points.</p>'}`;
+  else if (rest.length) html += `<h2 class="also">Also worth fixing</h2>${items(rest)}`;
+  el.innerHTML = html;
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (!b) return; const id = b.dataset.tab; if ($('t-' + id).hidden) setSimple(false); selectTab(id); });
 
 function card(f) {
   const cls = f.state === 'good' ? 'good' : f.state === 'intent' ? 'intent' : f.state === 'info' ? 'info' : f.severity >= 0.6 ? 'sev-hi' : 'sev-lo';
@@ -264,11 +331,15 @@ function aiAnswer() {
     ${r.nextShot ? `<p class="srcnote"><b>Next shot:</b> ${esc(r.nextShot)}</p>` : ''}${r.edit ? `<p class="srcnote"><b>Edit:</b> ${esc(r.edit)}</p>` : ''}
     <p class="srcnote">Written by an AI model. It can be wrong.</p></div>`;
 }
+const STARTERS = ['Why does this photograph look flat?', 'How could I have shot this differently?', 'What should I practise next?'];
+document.addEventListener('click', (e) => { const q = e.target.closest('[data-ask]'); if (!q) return; S.aiQuestion = q.dataset.ask; const box = q.closest('form').querySelector('[name=question]'); box.value = S.aiQuestion; box.focus(); });
 function renderAi() {
   const saved = stored(KEY_STORE), key = S.aiKey ?? saved;
-  $('p-ai').innerHTML = `<div class="setcard"><h4>Ask Gemini</h4><p class="srcnote">A second opinion on what rules cannot judge: expression, story, timing and originality.</p>
+  $('p-ai').innerHTML = `<div class="setcard"><h4>Ask Focal</h4><p class="srcnote">Ask about this photo, or leave the question empty for a critique of expression, story, timing and originality. Answers come from Google’s Gemini.</p>
     <p class="srcnote warn">Pressing the button sends this photo to Google, along with your goal and Focal’s scores. On a free key, Google may use it to improve its products and people may review it. Google requires API users to be 18 or over.</p>
     <form id="aiform" class="aiform" autocomplete="off">
+      <div class="chips">${STARTERS.map((q) => `<button type="button" class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      <label>Your question<textarea name="question" rows="2" maxlength="300" placeholder="Why does my subject look slightly soft?">${esc(S.aiQuestion || '')}</textarea></label>
       <label>Your Gemini API key<input name="key" type="password" spellcheck="false" autocomplete="off" value="${esc(key)}" placeholder="Paste it here, nowhere else"></label>
       <label>Model<input name="model" spellcheck="false" value="${esc(S.aiModel || DEFAULT_MODEL)}"></label>
       <label class="check"><input type="checkbox" name="remember" ${saved ? 'checked' : ''}> Remember the key in this browser (do not tick on a shared computer)</label>
@@ -277,11 +348,11 @@ function renderAi() {
 }
 async function askGemini(form) {
   const f = new FormData(form), key = String(f.get('key') || '').trim(), model = String(f.get('model') || '').trim() || DEFAULT_MODEL;
-  S.aiKey = key; S.aiModel = model; store(KEY_STORE, f.get('remember') ? key : '');
+  S.aiKey = key; S.aiModel = model; S.aiQuestion = String(f.get('question') || '').trim(); store(KEY_STORE, f.get('remember') ? key : '');
   const token = S.token, ask = (S.ai = { busy: true }); renderAi();
   try {
     const jpegBase64 = canvasFrom(S.cur.canvas, 1280).toDataURL('image/jpeg', 0.85).split(',')[1];
-    const prompt = buildPrompt({ goals: currentGoals().goals.map((g) => g.label), intent: S.text, scene: S.m.scene.detected ? S.m.scene : null, scores: S.ev.scores, findings: S.ev.findings, rating: S.vision?.rating });
+    const prompt = buildPrompt({ question: S.aiQuestion, goals: currentGoals().goals.map((g) => g.label), intent: S.text, scene: S.m.scene.detected ? S.m.scene : null, scores: S.ev.scores, findings: S.ev.findings, rating: S.vision?.rating });
     const reply = await critique({ key, model, jpegBase64, prompt });
     if (token !== S.token || S.ai !== ask) return;
     S.ai = { reply };
@@ -575,21 +646,21 @@ document.addEventListener('click', (e) => {
 async function shareCard() {
   await document.fonts?.ready;
   const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
-  g.fillStyle = '#090b10'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#101010'; g.fillRect(0, 0, W, H);
   const img = S.cur.canvas, box = { x: 40, y: 40, w: W - 80, h: 860 }, k = Math.min(box.w / img.width, box.h / img.height), pw = img.width * k, ph = img.height * k, px = box.x + (box.w - pw) / 2, py = box.y + (box.h - ph) / 2;
   g.drawImage(img, px, py, pw, ph);
   const ov = $('overlay'); if (ov.width && ov.height) g.drawImage(ov, px, py, pw, ph);
-  const sc = S.ev.overall, cx = 150, cy = 1050, R = 78, col = band(sc).startsWith('var') ? ({ 'var(--good)': '#e2a84b', 'var(--warn)': '#ffb84a', 'var(--bad)': '#ff6b7d' })[band(sc)] : '#e2a84b';
+  const sc = S.ev.overall, cx = 150, cy = 1050, R = 78, col = band(sc).startsWith('var') ? ({ 'var(--good)': '#6ca6d9', 'var(--warn)': '#ffb84a', 'var(--bad)': '#ff6b7d' })[band(sc)] : '#6ca6d9';
   g.lineWidth = 14; g.strokeStyle = '#1b2233'; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.stroke();
   g.strokeStyle = col; g.lineCap = 'round'; g.beginPath(); g.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + (sc / 100) * Math.PI * 2); g.stroke();
-  g.fillStyle = '#eef2fa'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '500 64px Lora, Georgia, serif'; g.fillText(String(sc), cx, cy + 2);
-  g.textAlign = 'left'; g.font = '600 38px Lora, Georgia, serif'; g.fillText(verdict(sc), 270, 1010);
+  g.fillStyle = '#eef2fa'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '500 64px Inter, system-ui, sans-serif'; g.fillText(String(sc), cx, cy + 2);
+  g.textAlign = 'left'; g.font = '600 38px Inter, system-ui, sans-serif'; g.fillText(verdict(sc), 270, 1010);
   g.font = '400 25px Inter, system-ui, sans-serif'; g.fillStyle = '#a9b3c7';
   Object.entries(S.ev.scores).forEach(([k2, v], i) => { g.fillText(`${GROUP_LABEL[k2]} ${v}`, 270 + (i % 3) * 250, 1062 + Math.floor(i / 3) * 40); });
   g.fillStyle = '#eef2fa'; g.font = '600 28px Inter, system-ui, sans-serif'; g.fillText('Fix first', 60, 1180);
   g.font = '400 27px Inter, system-ui, sans-serif'; g.fillStyle = '#c9d2e6';
   (S.ev.fixFirst.length ? S.ev.fixFirst.slice(0, 3).map((f) => f.title) : ['Nothing big stands out']).forEach((t, i) => g.fillText(`${i + 1}.  ${t.length > 52 ? t.slice(0, 50) + '…' : t}`, 60, 1225 + i * 38));
-  g.fillStyle = '#e2a84b'; g.font = '600 26px Lora, Georgia, serif'; g.textAlign = 'right'; g.fillText('Checked with Focal', W - 50, 1300);
+  g.fillStyle = '#6ca6d9'; g.font = '600 26px Inter, system-ui, sans-serif'; g.textAlign = 'right'; g.fillText('Checked with Focal', W - 50, 1300);
   g.fillStyle = '#7782a0'; g.font = '400 20px Inter, system-ui, sans-serif'; g.fillText('devadd2105-max.github.io/Focal', W - 50, 1328);
   c.toBlob(async (b) => {
     const file = new File([b], 'focal-result.png', { type: 'image/png' });
@@ -600,31 +671,13 @@ async function shareCard() {
 $('share').addEventListener('click', shareCard);
 
 /* ------------------------------------------- display, help and tour */
-const DISP_KEY = 'focal.display.v1', DISP = { theme: 'dark', size: 'm' };
-function applyDisplay() {
-  const dark = DISP.theme === 'dark' || (DISP.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light'; document.documentElement.dataset.size = DISP.size;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#090b10' : '#f4f6fb');
-  document.querySelectorAll('[data-theme-set]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.themeSet === DISP.theme));
-  document.querySelectorAll('[data-size-set]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.sizeSet === DISP.size));
-}
-try { Object.assign(DISP, JSON.parse(localStorage.getItem(DISP_KEY)) || {}); } catch { /* defaults */ }
-applyDisplay();
-matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyDisplay);
-$('dispbtn').addEventListener('click', () => { const p = $('disp'), open = p.hidden; p.hidden = !open; $('dispbtn').setAttribute('aria-expanded', open); });
-document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-theme-set]'), z = e.target.closest('[data-size-set]');
-  if (t) DISP.theme = t.dataset.themeSet; if (z) DISP.size = z.dataset.sizeSet;
-  if (t || z) { applyDisplay(); try { localStorage.setItem(DISP_KEY, JSON.stringify(DISP)); } catch { /* blocked */ } }
-  if (!e.target.closest('#disp, #dispbtn') && !$('disp').hidden) { $('disp').hidden = true; $('dispbtn').setAttribute('aria-expanded', 'false'); }
-});
 const help = $('help');
 $('helpbtn').addEventListener('click', () => help.showModal?.());
 help.addEventListener('click', (e) => { if (e.target === help || e.target.closest('[data-close]')) help.close(); if (e.target.closest('[data-tour]')) { help.close(); runTour(); } });
 document.addEventListener('keydown', (e) => { if (e.key === '?' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.preventDefault(); help.open ? help.close() : help.showModal?.(); } });
 function ready() {
   if (S.m && !$('result').hidden) return Promise.resolve();
-  document.querySelector('#samples .sample')?.click();
+  document.querySelector('#samples .sample[data-cat="Landscape"]')?.click();
   return new Promise((res) => { const t = setInterval(() => { if (S.m && !$('result').hidden) { clearInterval(t); res(); } }, 100); });
 }
 async function runTour() { const { startTour } = await import('./tour.js'); startTour({ ready, selectTab: (id) => selectTab(id, false) }); }
@@ -641,6 +694,7 @@ function syncTools() {
   sv.hidden = S.cur === S.orig;
   document.querySelectorAll('[data-ov="horizon"]').forEach((b) => (b.disabled = !S.m.lines.horizon));
   document.querySelector('[data-ov="subject"]').disabled = !S.m.subject;
+  const sg = document.querySelector('[data-ov="suggest"]'); sg.disabled = !S.crops.length; if (sg.disabled) S.ov.suggest = false;
   document.querySelector('[data-ov="seen"]').disabled = !(S.vision && (S.vision.faces.length || S.vision.objects.length));
   syncCompare();
 }
@@ -654,12 +708,7 @@ document.addEventListener('click', (e) => {
 
 function enterWorkspace() {
   document.body.classList.add('has-photo');
-  const intent = document.querySelector('section.intent'), rep = document.querySelector('.report');
-  if (intent && rep && !intent.dataset.moved) {
-    const d = document.createElement('details'); d.className = 'goalbox'; d.open = false;
-    d.innerHTML = '<summary>Your goal</summary>'; intent.dataset.moved = '1'; d.append(intent); rep.append(d);
-    rep.insertBefore(d, rep.querySelector('.tabs'));
-  }
+  placeIntent('report');
 }
 // Keyboard shortcuts, in the spirit of photo editors: G grid, J clipping, O subject, H horizon, F focus, E empty space, L lights out.
 document.addEventListener('keydown', (e) => {
@@ -670,7 +719,7 @@ document.addEventListener('keydown', (e) => {
   if (k === 'b') { if (S.cur !== S.orig) { S.cmp = !S.cmp; syncCompare(); } return; }
   if (k === 's') { if (!$('straighten').hidden) $('straighten').click(); return; }
   if (k === 'z') { if (S.cur !== S.orig) restore(); return; }
-  const map = { j: 'zebra', o: 'subject', h: 'horizon', f: 'focus', e: 'space', n: 'lines', p: 'heat', d: 'dust', r: 'seen' };
+  const map = { j: 'zebra', o: 'subject', h: 'horizon', f: 'focus', e: 'space', n: 'lines', p: 'heat', d: 'dust', r: 'seen', k: 'suggest' };
   if (k === 'g') { const o = ['off', 'thirds', 'golden', 'diagonal']; const opts = [...$('gridsel').options].map((x) => x.value); const i = opts.indexOf(S.ov.grid); S.ov.grid = opts[(i + 1) % opts.length]; }
   else if (k === 'l') { document.body.classList.toggle('lights-out'); return; }
   else if (map[k]) { const b = document.querySelector(`[data-ov="${map[k]}"]`); if (b && b.disabled) return; S.ov[map[k]] = !S.ov[map[k]]; }
@@ -685,7 +734,10 @@ function redraw() {
   if (S.ov.heat && !S.assets.heat) S.assets.heat = heatCanvas(S.m);
   ensureDust();
   S.assets.vision = S.vision;
-  draw(cv, S.m, S.ev, S.ov, S.assets);
+  const idea = S.ov.suggest && !S.ov.crop ? S.crops[0] : null;
+  draw(cv, S.m, S.ev, idea ? { ...S.ov, crop: idea.rect } : S.ov, S.assets);
+  const items = legendFor(S.ov, S.m, S.ev), lg = $('legend');
+  lg.hidden = !items.length; lg.innerHTML = items.map((x) => `<li><i style="--c:${x.colour}" aria-hidden="true"></i><b>${esc(x.name)}</b><span>${esc(x.text)}</span><em>${esc(x.method)}</em></li>`).join('');
 }
 function downWork() { const c = canvasFrom(S.cur.canvas, 360), d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height); return { w: c.width, h: c.height, data: d.data }; }
 new ResizeObserver(() => redraw()).observe($('photo'));
@@ -733,7 +785,8 @@ function takeFiles(list) {
 }
 let multi;
 async function openMulti(files) {
-  multi ||= (await import('./multi.js')).initMulti({ openBitmap, canvasFrom, rgbaOf, currentGoals: () => currentGoals().goals, openSingle: (f) => { multi.hide(); loadFile(f); }, toast, esc, looksOpenable });
+  if (S.staged) removeStaged();
+  multi ||= (await import('./multi.js')).initMulti({ openBitmap, canvasFrom, rgbaOf, currentGoals: () => currentGoals().goals, openSingle: (f) => { multi.hide(); loadFile(f, { direct: true }); }, toast, esc, looksOpenable });
   $('multi').dataset.view = 'multi'; multi.show(files);
 }
 let habits;
@@ -742,6 +795,18 @@ async function openHabits() {
   return habits;
 }
 $('open-habits').addEventListener('click', async () => (await openHabits()).open());
+if (navigator.clipboard?.read) {
+  $('pastebtn').hidden = false;
+  $('pastebtn').addEventListener('click', async () => {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => /^image\//.test(t)); if (!type) continue;
+        return loadFile(new File([await item.getType(type)], `pasted.${type.split('/')[1]}`, { type }));
+      }
+      notice('There is no picture on the clipboard. Copy an image first.');
+    } catch { notice('This browser did not allow reading the clipboard. Press Ctrl+V or use Upload photograph.'); }
+  });
+}
 for (const id of ['habit-file', 'habit-folder']) $(id).addEventListener('change', async (e) => { const f = [...e.target.files].filter(looksOpenable); e.target.value = ''; (await openHabits()).add(f); });
 $('file').addEventListener('change', (e) => { takeFiles(e.target.files); e.target.value = ''; });
 $('open-series').addEventListener('click', () => $('series-file').click());
@@ -759,41 +824,84 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 $('drop').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
 
 /* --------------------------------------------------------- samples */
+const PHOTOS = [
+  { id: 'portrait', name: 'Studio portrait', cat: 'Portrait', goal: 'portrait' },
+  { id: 'animal', name: 'Cat close-up', cat: 'Animal', goal: 'nature' },
+  { id: 'launch', name: 'Launch pad at dusk', cat: 'Night', goal: 'night' },
+  { id: 'food', name: 'Espresso', cat: 'Food', goal: 'food' },
+];
+const SCENE_CAT = { harbour: 'Landscape', road: 'Travel', temple: 'Architecture', lone: 'Minimalist', dusk: 'Silhouette', arch: 'Street' };
+function canvasOfScene(s, w, h) {
+  const im = w ? s.make(w, h) : s.make(), c = document.createElement('canvas'); c.width = im.w; c.height = im.h;
+  c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.data), im.w, im.h), 0, 0); return c;
+}
+/* open a sample: it goes straight to analysis, judged for its genre unless the person has already chosen one */
+async function openSample(goal, name, make) {
+  notice(''); busy(true, 'Opening the sample…');
+  try {
+    const canvas = await make();
+    if (!S.picked.size && !S.text.trim()) { S.picked.add(goal); intentChanged(); }
+    closeStage(); const token = ++S.token; $('empty').hidden = true; await start(canvas, null, name);
+  } catch (e) { console.error(e); busy(false); notice('That sample could not be opened. Check your connection and try again.'); }
+}
 function buildSamples() {
-  $('samples').innerHTML = '';
-  for (const s of SAMPLES) {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'sample'; b.setAttribute('aria-label', `Try the sample: ${s.name}`);
-    const cv = document.createElement('canvas'), im = s.make(240, 160); cv.width = im.w; cv.height = im.h;
-    cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.data), im.w, im.h), 0, 0);
-    const sp = document.createElement('span'); sp.textContent = s.name; b.append(cv, sp);
-    b.addEventListener('click', async () => {
-      const im2 = s.make(), c = document.createElement('canvas'); c.width = im2.w; c.height = im2.h;
-      c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im2.data), im2.w, im2.h), 0, 0);
-      if (!S.picked.size && !S.text.trim()) { S.picked.add(s.goal); document.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-pressed', S.picked.has(x.dataset.goal))); intentChanged(); }
-      const token = ++S.token; $('empty').hidden = true; await start(c, null, `${s.id}.jpg`);
-    });
-    $('samples').append(b);
+  const host = $('samples'); host.innerHTML = '';
+  const add = (cat, name, source, picture, open) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'sample'; b.dataset.cat = cat; b.setAttribute('aria-label', `Analyse the sample: ${name}`);
+    const sp = document.createElement('span'); sp.textContent = `${cat} · ${name}`; const sm = document.createElement('small'); sm.textContent = source; sp.append(sm);
+    b.append(picture, sp); b.addEventListener('click', open); host.append(b);
+  };
+  for (const p of PHOTOS) {
+    const src = `assets/samples/${p.id}.jpg`, img = new Image(); img.src = src; img.alt = '';
+    add(p.cat, p.name, 'Photograph', img, () => openSample(p.goal, `${p.id}.jpg`, async () => { const res = await fetch(src); if (!res.ok) throw new Error(res.status); return canvasFrom(await decode(await res.blob()), KEEP_SIDE); }));
   }
+  for (const s of SAMPLES) add(SCENE_CAT[s.id] || 'Scene', s.name, 'Practice scene', canvasOfScene(s, 240, 160), () => openSample(s.goal, `${s.id}.jpg`, async () => canvasOfScene(s)));
+  const cats = ['All', ...new Set([...host.children].map((b) => b.dataset.cat))], filter = $('sample-filter');
+  filter.innerHTML = cats.map((c, i) => `<button type="button" class="chip" data-cat="${c}" aria-pressed="${!i}">${c}</button>`).join('');
+  filter.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-cat]'); if (!chip) return;
+    const cat = chip.dataset.cat;
+    filter.querySelectorAll('[data-cat]').forEach((x) => x.setAttribute('aria-pressed', x === chip));
+    for (const b of host.children) b.hidden = cat !== 'All' && b.dataset.cat !== cat;
+  });
 }
 
 buildChips(); buildSamples(); intentChanged();
 
-/* landing demo: a real sample, run through the real checks when clicked */
-(function heroDemo() {
-  const cv = $('herocv'); if (!cv) return;
-  const s = SAMPLES[0], im = s.make(720, 480);
-  cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.data), im.w, im.h), 0, 0);
-  $('herodemo').addEventListener('click', () => {
-    const first = document.querySelector('#samples .sample'); if (!first) return;
-    first.click();
-    let n = 0;
-    const t = setInterval(() => {
-      if (!$('result').hidden || ++n > 60) {
-        clearInterval(t);
-        const b = document.querySelector('[data-ov="horizon"]');
-        if (b && b.getAttribute('aria-pressed') !== 'true') b.click();
-      }
-    }, 150);
-  });
-})();
+/* --------------------------------------------------------- library */
+const lib = library.initLibrary({
+  root: $('library'), recent: $('recent'), esc, toast,
+  async onOpen(r) {
+    location.hash = 'studio'; notice('');
+    try {
+      S.picked = new Set(r.goals || []); S.text = r.text || ''; $('intent').value = S.text; S.focus = new Set();
+      closeStage(); if (multi) multi.hide(); const token = ++S.token; $('empty').hidden = true; intentChanged();
+      await start(canvasFrom(await decode(r.blob), KEEP_SIDE), r.settings, r.name);
+      if (token === S.token && !r.settings) S.settingsSource = 'none';
+    } catch (e) { console.error(e); busy(false); $('empty').hidden = !!S.m; notice('That saved photo could not be reopened.'); }
+  },
+  onCompare(rows) { location.hash = 'studio'; openMulti(rows.map((r) => new File([r.blob], r.name, { type: 'image/jpeg' }))); },
+});
+async function saveToLibrary() {
+  if (!S.ev || S.looking) return toast('Wait for the analysis to finish, then save.');
+  const full = canvasFrom(S.cur.canvas, 2000), thumb = canvasFrom(S.cur.canvas, 420).toDataURL('image/jpeg', 0.8), goals = currentGoals();
+  const blob = await new Promise((res) => full.toBlob(res, 'image/jpeg', 0.9));
+  const settings = S.settings ? { ...S.settings, location: false } : null;
+  try {
+    await library.save({ name: S.orig.name || 'Photograph', savedAt: Date.now(), blob, thumb, settings, camera: settings?.camera || '', kind: S.m.scene.detected ? S.m.scene.label : '',
+      score: S.ev.overall, scores: Object.fromEntries(Object.entries(S.ev.scores).map(([k, v]) => [GROUP_LABEL[k], v])), goals: [...S.picked], text: S.text, goalLabels: goals.matched.map((g) => g.label),
+      fix: S.ev.fixFirst.map((f) => ({ title: f.title, fix: f.fix || f.summary })), good: S.ev.findings.filter((f) => f.state === 'good').slice(0, 5).map((f) => f.title), note: '' });
+    lib.renderRecent(); toast('Saved to your Library on this device.');
+  } catch (e) { console.error(e); toast('This browser would not save it. Private windows and full storage block the Library.'); }
+}
+$('savelib').addEventListener('click', saveToLibrary);
+lib.renderRecent();
+function route() {
+  const inLibrary = location.hash === '#library';
+  document.body.classList.toggle('library-mode', inLibrary); $('library').hidden = !inLibrary;
+  document.querySelectorAll('[data-nav]').forEach((x) => (x.dataset.nav === (inLibrary ? 'library' : 'studio') ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
+  if (inLibrary) { lib.show(); window.scrollTo({ top: 0 }); } else if (S.m) redraw();
+}
+addEventListener('hashchange', route); route();
+/* choosing a photo from anywhere returns to the Studio */
 window.__focal = S; // handy for debugging in the console

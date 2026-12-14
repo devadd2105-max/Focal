@@ -10,7 +10,7 @@ const text = { type: 'STRING' }, list = { type: 'ARRAY', items: { type: 'STRING'
 const SCHEMA = { type: 'OBJECT', properties: { summary: text, story: text, strengths: list, improvements: { type: 'ARRAY', items: { type: 'OBJECT', properties: { issue: text, how: text }, required: ['issue', 'how'] } }, nextShot: text, edit: text }, required: ['summary', 'strengths', 'improvements', 'nextShot'] };
 
 /** The words sent with the photo: what the person wants, and what Focal measured so Gemini can check it. */
-export function buildPrompt({ goals = [], intent = '', scene = null, scores = {}, findings = [], rating = null } = {}) {
+export function buildPrompt({ goals = [], intent = '', scene = null, scores = {}, findings = [], rating = null, question = '' } = {}) {
   const issues = findings.filter((f) => f.state === 'issue').slice(0, 8).map((f) => f.title);
   return [
     'You are a kind, direct photography mentor. Look at the photo and critique it for someone who wants to improve.',
@@ -23,6 +23,7 @@ export function buildPrompt({ goals = [], intent = '', scene = null, scores = {}
     `Measured scores out of 100: ${Object.entries(scores).map(([k, v]) => `${k} ${v}`).join(', ')}.`,
     rating ? `A network trained on photo-contest ratings gave ${rating.mean.toFixed(1)} out of 10.` : '',
     issues.length ? `Rule checks flagged: ${issues.join('; ')}. Say so if you disagree with any of them.` : 'Rule checks flagged nothing.',
+    question ? `The photographer asks: ${JSON.stringify(question.slice(0, 300))}. Answer it first, in "summary", from what this photo shows, and say what cannot be known from it.` : '',
     'Give at most three strengths and three improvements, each one or two sentences.',
   ].filter(Boolean).join('\n');
 }

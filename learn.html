@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Learn photography with Focal</title>
+<meta name="description" content="Short photography lessons, shooting guides, practice challenges and checklists.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/theme.css">
+<link rel="stylesheet" href="css/studio.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="./" aria-label="Focal home">
+      <svg class="iris" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="3"/><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M24 3 33 19 24 24Z"/><path d="M42.2 13.5 33 29 24 24Z"/><path d="M42.2 34.5 24 24 24 42.5 Z" transform="rotate(0)"/><path d="M24 45 15 29 24 24Z"/><path d="M5.8 34.5 15 19 24 24Z"/><path d="M5.8 13.5 24 24 24 5.5Z"/></g></svg>
+      <span>Focal</span>
+    </a>
+    <nav class="top-nav" aria-label="Main"><a href="./" data-nav="studio">Studio</a><a href="learn.html" aria-current="page">Learn</a><a href="./#library" data-nav="library">Library</a><a href="how-it-works.html">About</a><span class="navtools"><button type="button" class="navbtn" id="dispbtn" aria-label="Display settings" aria-expanded="false" aria-controls="disp">Settings</button></span></nav>
+    <div class="disp" id="disp" hidden role="group" aria-label="Display settings"><p>Theme</p><div class="seg"><button type="button" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="auto" aria-pressed="false">Device</button></div><p>Text size</p><div class="seg"><button type="button" data-size-set="s" aria-pressed="false">Small</button><button type="button" data-size-set="m" aria-pressed="true">Default</button><button type="button" data-size-set="l" aria-pressed="false">Large</button></div></div>
+  </div>
+</header>
+<main id="main" class="wrap">
+  <div class="learn">
+    <header>
+      <h1>Learn the craft.</h1>
+      <p>Work through the five lessons in order, then use the guides and challenges when you go out to shoot. Test what you learn on your own pictures in the <a href="./">Studio</a>.</p>
+      <ul class="learn-toc" id="toc"></ul>
+    </header>
+    <div id="course"></div>
+    <noscript><p>The lessons need JavaScript to be turned on.</p></noscript>
+  </div>
+</main>
+<footer class="foot wrap"><p>Made by <a href="https://github.com/devadd2105-max">Devadarshan</a>. Source on <a href="https://github.com/devadd2105-max/focal">GitHub</a>. Photos are analysed in your browser. One is sent to Google only if you press “Send to Gemini”.</p></footer>
+<script type="module" src="js/learn.js"></script>
+<script type="module" src="js/display.js"></script>
+</body>
+</html>

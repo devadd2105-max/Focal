@@ -41,11 +41,11 @@ export const GOALS = [
     blurb: 'A dark shape against a bright sky: expose for the sky and let the subject go black.',
     w: { cast: 0.4 }, embrace: { exposure: 'Underexposing the subject is the point of a silhouette.', clipLo: 'Solid black shapes are what you want.', clipHi: 'A bright sun disc will clip, and that is normal.', contrast: 'Strong contrast makes a silhouette.', faceLight: 'A dark face is the point of a silhouette.', cast: 'A warm sky is the goal.' }, expects: ['silhouette', 'negativeSpace'],
     tips: ['Meter on the sky.', 'Pick a subject with a recognisable outline.'] },
-  { id: 'minimalism', label: 'Minimalism', words: ['minimal', 'minimalism', 'minimalist', 'simple', 'clean', 'empty', 'negative space', 'sparse', 'lonely', 'lone'],
+  { id: 'minimalism', label: 'Minimalist', words: ['minimal', 'minimalism', 'minimalist', 'simple', 'clean', 'empty', 'negative space', 'sparse', 'lonely', 'lone'],
     blurb: 'One small element in lots of calm space.',
     w: { small: 0.2, contrast: 0.6, subject: 0.5 }, embrace: { small: 'A tiny subject in big space is minimalism.', contrast: 'Gentle tones suit a minimal image.' }, expects: ['negativeSpace', 'thirds'],
     tips: ['Put the subject on a third and leave the rest quiet.'] },
-  { id: 'moody', label: 'Dark and moody', words: ['moody', 'dark', 'dramatic', 'low key', 'low-key', 'noir', 'gloomy', 'mysterious', 'cinematic', 'brooding'],
+  { id: 'moody', label: 'Dark and moody', words: ['moody', 'dark', 'dramatic', 'low key', 'low-key', 'noir', 'gloomy', 'mysterious', 'brooding'],
     blurb: 'Shadows carry the mood; highlights are used sparingly.',
     w: {}, embrace: { exposure: 'A dark exposure fits the mood you described.', clipLo: 'Deep shadows add drama.', contrast: 'Strong contrast suits a dramatic look.', cast: 'A cool or warm grade is part of the mood.' }, expects: ['lowKey'],
     tips: ['Light a small part of the subject and let the rest fall off.'] },
@@ -53,10 +53,18 @@ export const GOALS = [
     blurb: 'Light tones, soft contrast, clean whites.',
     w: {}, embrace: { exposure: 'A bright exposure suits the airy look.', contrast: 'Low contrast is part of the airy style.', clipHi: 'Slightly blown whites are tolerated in high-key work.' }, expects: ['highKey'],
     tips: ['Expose to the right, but watch the highlights overlay.'] },
-  { id: 'warm', label: 'Warm mood', words: ['warm', 'cozy', 'cosy', 'golden', 'amber', 'tungsten'],
+  { id: 'warm', label: 'Warm and nostalgic', words: ['warm', 'cozy', 'cosy', 'golden', 'amber', 'tungsten', 'nostalgic', 'nostalgia', 'vintage', 'retro'],
     blurb: 'Warm tones on purpose.', w: {}, embrace: { cast: 'The warm tint matches the mood you want.' }, expects: [], tips: [] },
   { id: 'cool', label: 'Cool mood', words: ['cool', 'cold', 'blue hour', 'icy', 'winter', 'moonlight', 'teal'],
     blurb: 'Cool tones on purpose.', w: {}, embrace: { cast: 'The cool tint matches the mood you want.' }, expects: [], tips: [] },
+  { id: 'cinematic', label: 'Cinematic', words: ['cinematic', 'film still', 'movie', 'filmic', 'anamorphic'],
+    blurb: 'A frame that feels like a film still: graded colour and shaped light.',
+    w: {}, embrace: { cast: 'A colour grade is part of a cinematic look.', exposure: 'A darker exposure suits a cinematic frame.', clipLo: 'Deep shadows are part of the look.' }, expects: [],
+    tips: ['Light from the side or behind, and leave part of the frame in shadow.', 'Try a wide crop such as 16:9.'] },
+  { id: 'contrast', label: 'High contrast', words: ['high contrast', 'contrasty', 'punchy', 'hard light', 'black and white', 'monochrome'],
+    blurb: 'Strong blacks and whites on purpose.',
+    w: {}, embrace: { contrast: 'Strong contrast is the look you asked for.', clipLo: 'Solid blacks are part of a high-contrast style.', clipHi: 'Some pure white is expected in a high-contrast style.' }, expects: [],
+    tips: ['Look for hard light and simple shapes.'] },
   { id: 'travel', label: 'Travel', words: ['travel', 'trip', 'holiday', 'vacation', 'tourist', 'landmark', 'souvenir', 'scenic'],
     blurb: 'A place and a feeling: clear subject, a sense of depth.',
     w: { horizon: 1.2 }, expects: ['layers', 'thirds'], tips: ['Include a person or a landmark for scale.'] },
@@ -113,3 +121,18 @@ export function suggestGoal(m) {
   if (s && s.area >= 0.1 && s.area <= 0.6 && m.isolation && m.isolation.ratio >= 2 && !wide) return { id: 'portrait', why: 'a single upright subject that is sharper than its background' };
   return null;
 }
+
+/* How the goals are offered on screen. A subject says what the picture is of, a style says how it should feel. */
+export const GOAL_SECTIONS = [
+  { id: 'subject', title: 'What are you photographing?', ids: ['portrait', 'landscape', 'street', 'architecture', 'nature', 'food', 'macro', 'action', 'travel', 'product', 'night'] },
+  { id: 'style', title: 'What look are you after?', ids: ['cinematic', 'moody', 'warm', 'airy', 'minimalism', 'contrast', 'cool', 'silhouette', 'deliberate'] },
+];
+/* Areas to work on. They put matching advice first and never change a score. */
+export const FOCUS_AREAS = [
+  { id: 'composition', label: 'Composition', groups: ['comp'], tab: 'comp' },
+  { id: 'lighting', label: 'Lighting', groups: ['light'], tab: 'light' },
+  { id: 'sharpness', label: 'Sharpness', groups: ['focus'], tab: 'focus' },
+  { id: 'colour', label: 'Colour grading', groups: ['colour'], tab: 'light' },
+  { id: 'settings', label: 'Camera settings', groups: [], tab: 'set' },
+  { id: 'creative', label: 'Creative technique', groups: ['impact'], tab: 'tech' },
+];

@@ -1,5 +1,5 @@
 // Draws the coach's marks on top of the photo. Everything is in 0..1 image coordinates.
-const CYAN = '#4f9bff', AMBER = '#ffb84a', RED = '#ff6b7d', BLUE = '#b4c8ff';
+const CYAN = '#6ca6d9', AMBER = '#d6a45f', RED = '#ff6b7d', BLUE = '#b4c8ff';
 
 function maskCanvas(w, h, paint) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -27,7 +27,7 @@ export function heatCanvas(m) {
   const T = m.sharp.T, t = m.sharp.tiles, top = Math.max(m.sharp.p90, 1e-3);
   return maskCanvas(T, T, (o) => {
     for (let i = 0; i < T * T; i++) {
-      const v = Math.min(1, t[i] / top), j = i * 4, c = v < 0.5 ? [255, 107, 125, 0.5 + (0.5 - v)] : v < 0.8 ? [255, 184, 74, 0.55] : [79, 155, 255, 0.5];
+      const v = Math.min(1, t[i] / top), j = i * 4, c = v < 0.5 ? [255, 107, 125, 0.5 + (0.5 - v)] : v < 0.8 ? [255, 184, 74, 0.55] : [108, 166, 217, 0.5];
       o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; o[j + 3] = Math.round(Math.min(c[3], 0.78) * 255 * (v < 0.04 ? 0.5 : 0.62));
     }
   });
@@ -111,7 +111,7 @@ export function draw(canvas, m, ev, state, assets) {
     for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.beginPath(); g.moveTo(px + dx * c, py); g.lineTo(px, py); g.lineTo(px, py + dy * c); g.stroke(); }
     g.fillStyle = CYAN; g.beginPath(); g.arc(X(s.cx), Y(s.cy), 4, 0, 7); g.fill();
     tag(g, s.label ? `Main subject: ${s.label}` : 'Main subject (estimate)', x, y - 28, CYAN, W, H);
-    g.lineWidth = 1.5; g.strokeStyle = 'rgba(79,155,255,.55)'; g.setLineDash([4, 4]);
+    g.lineWidth = 1.5; g.strokeStyle = 'rgba(108,166,217,.55)'; g.setLineDash([4, 4]);
     for (const b of m.blobs.slice(1, 4)) g.strokeRect(X(b.x0), Y(b.y0), X(b.x1 - b.x0), Y(b.y1 - b.y0)); g.setLineDash([]);
   }
   if (state.crop) {
@@ -144,7 +144,7 @@ export function drawHist(canvas, L, source) {
   if (source) { g.lineWidth = 1; ['rgba(255,96,90,.85)', 'rgba(96,214,128,.8)', 'rgba(105,160,255,.85)'].forEach((colour, k) => { const b = channelBins(source)[k]; g.strokeStyle = colour; curve(b, Math.sqrt(Math.max(...b)) || 1); g.stroke(); }); }
   // ticks for pure black and pure white, and a dashed line at middle grey
   g.fillStyle = 'rgba(255,255,255,.45)'; g.fillRect(0, H - 6, 1, 6); g.fillRect(W - 1, H - 6, 1, 6);
-  const mid = Math.pow(0.18, 1 / 2.2); g.strokeStyle = 'rgba(226,168,75,.9)'; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(W * mid, 0); g.lineTo(W * mid, H); g.stroke(); g.setLineDash([]);
+  const mid = Math.pow(0.18, 1 / 2.2); g.strokeStyle = 'rgba(108,166,217,.9)'; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(W * mid, 0); g.lineTo(W * mid, H); g.stroke(); g.setLineDash([]);
   if (L.clipHi > 0.01) { g.fillStyle = '#ff6b7d'; g.fillRect(W - 4, 0, 4, 4); }
   if (L.clipLo > 0.04) { g.fillStyle = '#b4c8ff'; g.fillRect(0, 0, 4, 4); }
 }

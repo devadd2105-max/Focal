@@ -6,6 +6,13 @@ A photo coach that runs in your browser. Drop in a photo: machine-learning model
 
 **Analysis stays on your device.** Photos are decoded and analysed locally, with no Focal server. The one exception is optional: if you press **Send to Gemini** with your own API key, that photo goes to Google.
 
+## The workspace
+- **Studio:** choose a photo, check the preview, then analyse. Analysis preferences are optional.
+- **Sample gallery:** openly licensed photographs (NASA, SpaceX, and two CC0 photos via scikit-image) and drawn practice scenes.
+- **Library:** photos you choose to save, with feedback and notes, kept in your browser only.
+- **Learn:** lessons, shooting guides, challenges and checklists.
+- **Ask Focal:** optional questions about a photo, answered by Gemini with your own key.
+
 ## Machine learning and AI
 
 - **Faces, eyes, bodies and objects** (on device): models from [Human](https://github.com/vladmandic/human), MIT. They drive the subject choice, blink and eye-focus checks, face light, crops through joints, eye line and room to look into.
@@ -50,7 +57,7 @@ Every finding is labelled **measured** (read from pixels) or **estimate** (a rul
 
 ## Limits
 
-The detectors and the rating are estimates and will sometimes be wrong, for example with sunglasses, profiles, tiny faces or unusual objects. The rating reflects the taste of one contest community and cannot say why. Focal reads your goal by matching keywords and cannot judge emotion, story, originality, juxtaposition or scale, so a low score does not mean a bad photograph. Dust spots are only possible spots. Colour-blind previews are simulations, not a clinical test. HEIC needs a browser that can decode it, and RAW files are read through their embedded JPEG preview. The models are about 25 MB, downloaded once on first use.
+The detectors and the rating are estimates and will sometimes be wrong, for example with sunworkspacees, profiles, tiny faces or unusual objects. The rating reflects the taste of one contest community and cannot say why. Focal reads your goal by matching keywords and cannot judge emotion, story, originality, juxtaposition or scale, so a low score does not mean a bad photograph. Dust spots are only possible spots. Colour-blind previews are simulations, not a clinical test. HEIC needs a browser that can decode it, and RAW files are read through their embedded JPEG preview. The models are about 25 MB, downloaded once on first use.
 
 ## Run it
 
