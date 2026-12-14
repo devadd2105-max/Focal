@@ -624,3 +624,20 @@ body.has-photo .feats, body.multi-mode .feats { display: none; }
 .hbar .ht i { display: block; height: 100%; background: var(--good); border-radius: 4px; }
 .hbar .hn { color: var(--mute); font-variant-numeric: tabular-nums; }
 .details dd.srcnote { font-weight: 500; font-size: .72rem; margin: 0; }
+/* -------------------------------------------- charts, inspect, search */
+.cbox { position: relative; height: 220px; }
+.scope { display: flex; justify-content: center; }
+.scope canvas, .forensic canvas { max-width: 100%; height: auto; border-radius: 8px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: .78rem; font-variant-numeric: tabular-nums; }
+.swatch { display: inline-flex; gap: 5px; align-items: center; }
+.swatch i { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--line-2); }
+.forensic h5 { margin: 14px 0 4px; font-size: .84rem; }
+.forensic .f-look { color: var(--warn); }
+.msearch { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; font-size: .82rem; color: var(--mute); }
+.msearch input { padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--well); color: var(--text); min-width: 0; flex: 1; max-width: 320px; }
+.pix canvas { max-width: 100%; height: auto; border-radius: 8px; touch-action: manipulation; cursor: crosshair; display: block; }
+.pix canvas.zoom { margin-top: 8px; width: 132px; cursor: default; }
+.readpx { font-variant-numeric: tabular-nums; margin: 6px 0 0; }
+.chan .sel { margin-bottom: 8px; }
+.simple { justify-self: end; margin: 6px 14px 0 auto; display: block; }
+.tabs button[hidden] { display: none; }

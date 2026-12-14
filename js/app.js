@@ -108,6 +108,7 @@ async function loadFile(file) {
   const token = ++S.token; busy(true); $('empty').hidden = true;
   try {
     const { bmp, exifBuf, via } = await openBitmap(file);
+    S.pendingFile = file;
     if (token !== S.token) return;
     const settings = exifBuf ? safe(() => parseExif(exifBuf)) : null;
     await start(canvasFrom(bmp, KEEP_SIDE), settings, file.name);
@@ -125,7 +126,7 @@ async function start(canvas, settings, name) {
   S.vision = null; S.ai = null;
   if (S.orig) URL.revokeObjectURL(S.orig.url); if (S.cur && S.cur !== S.orig) URL.revokeObjectURL(S.cur.url);
   const url = await toUrl(canvas);
-  S.orig = { canvas, url, settings, name }; S.cur = S.orig;
+  S.orig = { canvas, url, settings, name, file: S.pendingFile || null }; S.pendingFile = null; S.cur = S.orig;
   S.settings = settings; S.settingsSource = settings ? 'exif' : 'none';
   S.ov = { ...S.ov, crop: null };
   await analyseCurrent(token, true);
@@ -232,10 +233,21 @@ function renderPanels() {
   // settings
   renderSettings(F.filter((f) => SETTINGS_IDS.includes(f.id)));
   // crops
-  renderCrops(); renderEdits(); renderLearn(); renderSubject(F.filter((f) => PEOPLE.includes(f.id))); renderJudge(); if (!S.ai?.busy) renderAi();
+  renderCrops(); renderEdits(); renderLearn(); renderSubject(F.filter((f) => PEOPLE.includes(f.id))); renderJudge(); if (!S.ai?.busy) renderAi(); renderInspectTab();
   // techniques
   const groups = {}; for (const t of r.techniques) (groups[t.group] ||= []).push(t);
   $('p-tech').innerHTML = `${eyeCard()}<p>${r.techniques.filter((t) => t.used).length} of ${r.techniques.length} techniques found. Estimates are marked.</p>` + Object.entries(groups).map(([g, ts]) => `<div class="tgroup"><h3>${esc(g)}</h3>${ts.map((t) => `<details class="tech ${t.used ? 'used' : ''}"><summary><span class="mk" aria-hidden="true">${t.used ? '✓' : ''}</span><span>${esc(t.label)}<span class="visually-hidden">${t.used ? ' (found)' : ' (not found)'}</span></span><span class="tag ${t.confidence === 'estimated' ? 'est' : ''}">${t.confidence === 'estimated' ? 'estimate' : 'measured'}</span></summary><div class="body"><span>${esc(t.detail)}</span><span><b>How:</b> ${esc(t.how)}</span></div></details>`).join('')}</div>`).join('');
+}
+
+/* ------------------------------------------------ inspect: colour scope and edit checks */
+let inspected = null;
+async function renderInspectTab() {
+  const el = $('p-inspect'), canvas = S.cur.canvas, key = canvas;
+  if (inspected === key) return;
+  inspected = key;
+  const { renderInspect } = await import('./inspect.js');
+  if (inspected !== key) return;
+  renderInspect(el, { canvas, file: S.cur === S.orig ? S.orig.file : null, palette: S.m.colour.palette, harmony: S.m.colour.harmony?.name || (typeof S.m.colour.harmony === 'string' ? S.m.colour.harmony : ''), esc, token: key, stale: (t) => t !== S.cur.canvas });
 }
 
 /* ------------------------------------------------ Gemini second opinion */
@@ -686,7 +698,17 @@ function renderLcd() {
 }
 
 /* ------------------------------------------------------------ tabs */
-const TABS = ['overview', 'subject', 'comp', 'light', 'focus', 'set', 'crops', 'edits', 'learn', 'progress', 'judge', 'ai', 'tech'];
+const TABS = ['overview', 'subject', 'comp', 'light', 'focus', 'set', 'crops', 'edits', 'learn', 'progress', 'judge', 'inspect', 'ai', 'tech'];
+/* a shorter row of tabs for people who want less on screen */
+const ADVANCED = ['set', 'tech', 'inspect', 'judge', 'progress'];
+const shownTabs = () => TABS.filter((t) => !$('t-' + t).hidden);
+function setSimple(on) {
+  for (const t of ADVANCED) $('t-' + t).hidden = on;
+  $('simple').setAttribute('aria-pressed', on); $('simple').textContent = on ? 'Simple view: on' : 'Simple view: off';
+  const open = $('tabs').querySelector('[aria-selected="true"]').id.slice(2); if (on && ADVANCED.includes(open)) selectTab('overview', false);
+  try { localStorage.setItem('focal.simple', on ? '1' : ''); } catch { /* storage blocked */ }
+}
+$('simple').addEventListener('click', () => setSimple($('simple').getAttribute('aria-pressed') !== 'true'));
 function selectTab(id, focus = true) {
   for (const t of TABS) { const sel = t === id, b = $('t-' + t); b.setAttribute('aria-selected', sel); b.tabIndex = sel ? 0 : -1; $('p-' + t).hidden = !sel; }
   if (focus) $('t-' + id).focus();
@@ -695,10 +717,13 @@ function selectTab(id, focus = true) {
 }
 $('tabs').addEventListener('click', (e) => { const b = e.target.closest('[role=tab]'); if (b) selectTab(b.id.slice(2), false); });
 $('tabs').addEventListener('keydown', (e) => {
-  const i = TABS.indexOf(document.activeElement.id.slice(2)); if (i < 0) return;
-  const k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key]; if (k === undefined) return;
-  e.preventDefault(); selectTab(TABS[(k + TABS.length) % TABS.length]); $('t-' + TABS[(k + TABS.length) % TABS.length]).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const tabs = shownTabs(), i = tabs.indexOf(document.activeElement.id.slice(2)); if (i < 0) return;
+  const k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key]; if (k === undefined) return;
+  const next = tabs[(k + tabs.length) % tabs.length];
+  e.preventDefault(); selectTab(next); $('t-' + next).scrollIntoView({ block: 'nearest', inline: 'nearest' });
 });
+
+try { if (localStorage.getItem('focal.simple')) setSimple(true); } catch { /* storage blocked */ }
 
 /* ------------------------------------------------ input sources */
 function takeFiles(list) {

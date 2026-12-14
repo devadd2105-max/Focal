@@ -28,6 +28,9 @@ A photo coach that runs in your browser. Drop in a photo: machine-learning model
 - **Cull a shoot:** drop 3 to 100 photos and Focal ranks them, groups near-duplicates (perceptual hash), and flags soft, badly exposed or tilted frames. It flags likely blinks and soft eyes, but cannot judge expressions.
 - **My shooting habits:** add photos or a whole folder and see which cameras, lenses, focal lengths, apertures, shutter speeds, ISO values, modes, times of day and months you actually use. Tap any bar to filter the other charts, and export the list as CSV. Only the camera data is read.
 - **Compare two shots:** side by side, with a plain explanation of why one scores higher.
+- **Inspect:** colour scope with a skin-tone line, palette hex values, pixel inspector (RGB, hex, Lab), single channels and bit planes, frequency spectrum, and hints of editing (file details, copied patches, error levels, grain). The hints are not proof.
+- **Simple view:** one button hides the more technical tabs.
+- **For editors:** XMP sidecars with star ratings, colour labels and keywords for a culled shoot, and search within a shoot by what was detected.
 - **Sharpness map and dust spots:** a soft-to-sharp heat map of the frame, and rings around isolated dark round blobs in smooth areas that look like sensor dust.
 - **Colour tools:** white-balance advice with a one-click neutral preview, and a colour-blind preview (protan, deutan, tritan) with a check of whether the subject still stands out.
 - **Progress over time:** optional. Scores and flagged problems are kept in this browser only (numbers and file names, never pictures) and compared across your recent photos.
@@ -61,7 +64,7 @@ Then open http://localhost:8000. Run the tests with `node --test tests/*.test.mj
 
 ## How it is built
 
-Plain ES modules. `js/analyze.js` measures a photo, `js/geometry.js` finds lines, symmetry and space, `js/checks.js` turns measurements into findings and scores, `js/intent.js` reads goals, `js/settings.js` handles camera settings, `js/crops.js` suggests crops, `js/vision.js` and `js/aesthetic.js` run the models, `js/people.js` and `js/scene.js` judge what they find, `js/knowledge.js` holds the per-subject advice, `js/gemini.js` is the optional Gemini call, `js/extras.js` (dust, white balance, colour-blind preview, duplicate hashing, ranking, comparing, RAW previews), `js/history.js` (local progress), `js/multi.js` (several photos at once), `js/app.js` and `js/overlay.js` are the interface. Images are `{ w, h, data }` RGBA objects so the same code runs in the browser and in the tests.
+Plain ES modules. `js/analyze.js` measures a photo, `js/geometry.js` finds lines, symmetry and space, `js/checks.js` turns measurements into findings and scores, `js/intent.js` reads goals, `js/settings.js` handles camera settings, `js/crops.js` suggests crops, `js/vision.js` and `js/aesthetic.js` run the models, `js/people.js` and `js/scene.js` judge what they find, `js/knowledge.js` holds the per-subject advice, `js/gemini.js` is the optional Gemini call, `js/habits.js` charts many photos (with [Chart.js](https://www.chartjs.org), MIT, in `vendor/`), `js/forensics.js` and `js/inspect.js` are the Inspect tab, `js/extras.js` (dust, white balance, colour-blind preview, duplicate hashing, ranking, comparing, RAW previews), `js/history.js` (local progress), `js/multi.js` (several photos at once), `js/app.js` and `js/overlay.js` are the interface. Images are `{ w, h, data }` RGBA objects so the same code runs in the browser and in the tests.
 
 ## Licence
 

@@ -7,12 +7,13 @@ import { dHash, rankSeries, compareShots } from './extras.js';
 import { look } from './vision.js';
 import { RATIOS, cropForRatio, straightenSize } from './crops.js';
 import { zipBytes } from './zip.js';
+import { sidecarXmp } from './forensics.js';
 
 const MAX_SET = 100;
 
 export function initMulti(D) {
   const root = document.getElementById('multi'), esc = D.esc;
-  let run = 0, items = [], sel = new Set(), filter = 'all', over = new Map(), meta = { failed: [], capped: false }, R = null;
+  let query = '', run = 0, items = [], sel = new Set(), filter = 'all', over = new Map(), meta = { failed: [], capped: false }, R = null;
 
   const clone = (src) => { const c = document.createElement('canvas'); c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0); c.setAttribute('aria-hidden', 'true'); return c; };
   const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -25,7 +26,7 @@ export function initMulti(D) {
     const flagged = (id) => ev.findings.find((f) => f.id === id && f.state === 'issue');
     if (flagged('eyesClosed')) extra.push('Eyes may be closed');
     if (flagged('eyeFocus')) extra.push('Eyes are soft');
-    const out = { id, name: file.name, file, m, ev, hash: dHash(img), thumb: D.canvasFrom(c, 280), extra, rating: vision?.rating || null };
+    const out = { id, name: file.name, file, m, ev, hash: dHash(img), thumb: D.canvasFrom(c, 280), extra, rating: vision?.rating || null, words: [...new Set([...(vision?.objects || []).map((o) => o.label), ...(vision?.faces.length ? ['face', 'person'] : []), m.scene.label.toLowerCase()])] };
     bmp.close?.(); return out;
   }
 
@@ -43,7 +44,7 @@ export function initMulti(D) {
     const my = run, capped = files.length > MAX_SET; files = files.slice(0, MAX_SET);
     shell('Cull a shoot', `Ranking ${files.length} photos. Each one is checked on this device and nothing is uploaded. Photos closer than a few points are a judgement call, so use the order as a first pass, then change any verdict you disagree with.`);
     const b = body(); b.innerHTML = `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="${files.length}" aria-valuenow="0"><span id="prog-bar"></span></div><p class="srcnote" id="prog-t">Reading photo 1 of ${files.length}…</p>${files.length > 12 ? '<button type="button" class="btn ghost small" id="prog-stop">Stop and rank what is read so far</button>' : ''}`;
-    items = []; sel = new Set(); filter = 'all'; over = new Map(); const failed = []; let stop = false;
+    items = []; sel = new Set(); query = ''; filter = 'all'; over = new Map(); const failed = []; let stop = false;
     b.querySelector('#prog-stop')?.addEventListener('click', () => { stop = true; });
     for (let i = 0; i < files.length; i++) {
       if (my !== run || stop) break;
@@ -63,9 +64,10 @@ export function initMulti(D) {
   function renderSeries(keepFocus) {
     const b = body(), by = Object.fromEntries(R.ranked.map((x) => [x.id, x])), counts = { keep: 0, dup: 0, reject: 0 }; R.ranked.forEach((x) => counts[status(x)]++);
     const kinds = { all: `All ${R.ranked.length}`, keep: `Keep ${counts.keep}`, dup: `Near-duplicates ${counts.dup}`, reject: `Reject ${counts.reject}` };
-    const list = R.ranked.filter((x) => filter === 'all' || status(x) === filter), yours = over.size;
+    const q = query.trim().toLowerCase(), list = R.ranked.filter((x) => (filter === 'all' || status(x) === filter) && (!q || `${x.name} ${x.words.join(' ')}`.toLowerCase().includes(q))), yours = over.size;
     b.innerHTML = `<div class="card sumline"><p><b>${R.best ? `Best frame: ${esc(R.best.name)}` : 'No clear best frame'}</b> (${R.best ? R.best.quality : ''}/100).</p><p class="srcnote">${counts.keep} to keep, ${counts.dup} near-duplicate${counts.dup === 1 ? '' : 's'}, ${counts.reject} to reject${yours ? `, ${yours} changed by you` : ''}. Focal reads sharpness, exposure, framing and colour.${items.some((i) => i.rating) ? ' It looks for blinks and soft eyes and shows a neural-network rating, but cannot judge expressions, so check faces yourself.' : ' It cannot see closed eyes or expressions here, so check faces yourself.'}${meta.capped ? ` Only the first ${MAX_SET} photos were ranked.` : ''}${meta.failed.length ? ` Could not read: ${esc(meta.failed.join(', '))}.` : ''}</p></div>
-      <div class="exportbar"><button type="button" class="btn ghost small" id="x-csv">Download list (CSV)</button><button type="button" class="btn ghost small" id="x-copy">Copy keeper names</button></div>
+      <div class="exportbar"><button type="button" class="btn ghost small" id="x-csv">Download list (CSV)</button><button type="button" class="btn ghost small" id="x-copy">Copy keeper names</button><button type="button" class="btn ghost small" id="x-xmp" title="Star ratings and keywords for Lightroom or darktable">Download XMP sidecars</button></div>
+      <label class="msearch">Find in this shoot <input type="search" id="x-find" value="${esc(query)}" placeholder="dog, car, portrait, file name"></label>
       <details class="batch"><summary>Download the keepers as a ZIP, with edits</summary><div class="batch-in"><label class="sel"><span>Shape</span><select id="b-ratio"><option value="">Keep original shape</option>${RATIOS.map((r) => `<option value="${r.r}">${esc(r.label)}</option>`).join('')}</select></label><label class="mpick"><input type="checkbox" id="b-straight" checked> Straighten tilted horizons</label><button type="button" class="btn small" id="b-go">Make ZIP of ${counts.keep} keeper${counts.keep === 1 ? '' : 's'}</button></div><p class="srcnote" id="b-note">Photos are re-read at full size here and saved as JPEG. Nothing leaves your device.</p></details>
       <div class="chips mfilter" role="group" aria-label="Show">${Object.entries(kinds).map(([k, l]) => `<button type="button" class="chip" data-f="${k}" aria-pressed="${filter === k}">${l}</button>`).join('')}</div>
       <p class="srcnote keyhint">Keys on a photo: K keep, X reject, U clear, B burst, C compare, Enter open, arrows to move.</p>
@@ -73,6 +75,15 @@ export function initMulti(D) {
       <div class="mbar" id="mbar"><span id="mbar-t"></span><button type="button" class="btn small" id="mbar-go" disabled>Compare the two selected</button></div><div id="cmp-out"></div>`;
     b.querySelectorAll('[data-t]').forEach((el) => el.prepend(clone(by[el.dataset.t].thumb)));
     wireSeries(b, by);
+    b.querySelector('#x-find').addEventListener('input', (e) => { query = e.target.value; const at = e.target.selectionStart; renderSeries(); const f = body().querySelector('#x-find'); f.focus(); try { f.setSelectionRange(at, at); } catch { /* search fields may not allow it */ } });
+    b.querySelector('#x-xmp').addEventListener('click', () => {
+      // Named after the photo so that editors pick them up when unzipped beside the originals.
+      const used = new Set(), enc = new TextEncoder(), files = R.ranked.map((x) => {
+        const st = status(x); let name = `${x.name.replace(/\.[^.]+$/, '')}.xmp`; if (used.has(name)) name = `${x.name}.xmp`; used.add(name);
+        return { name, data: enc.encode(sidecarXmp({ rating: st === 'reject' ? -1 : st === 'keep' ? (/Best/.test(x.verdict) ? 5 : 4) : 2, label: st === 'reject' ? 'Red' : st === 'keep' ? 'Green' : 'Yellow', keywords: x.words })) };
+      });
+      download(new Blob([zipBytes(files)], { type: 'application/zip' }), 'focal-xmp-sidecars.zip');
+    });
     if (keepFocus != null) b.querySelector(`.mcard[data-id="${keepFocus}"]`)?.focus({ preventScroll: true });
   }
 

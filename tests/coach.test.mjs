@@ -80,3 +80,33 @@ test('shooting habits: charts, filters, typical values and CSV', async () => {
   assert.equal(quartiles([1, 2, 3, 4, 5]).median, 3);
   assert.match(toCsv([{ file: '=cmd(),x', camera: 'A' }]), /"'=cmd\(\),x",A/);
 });
+
+test('a copied patch is found and an untouched texture is not', async () => {
+  const { cloneRegions } = await import('../js/forensics.js');
+  const w = 200, h = 150; let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const g = Float32Array.from({ length: w * h }, () => Math.floor(rand() * 256));
+  assert.equal(cloneRegions(g, w, h).length, 0);
+  for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) g[(y + 81) * w + x + 123] = g[(y + 10) * w + x + 14];
+  const [found] = cloneRegions(g, w, h);
+  assert.ok(found, 'copy not found');
+  assert.ok(Math.abs(found.to.x * w - 123) < 8 && Math.abs(found.from.y * h - 10) < 8);
+});
+
+test('file flags, sidecars and bell curve', async () => {
+  const { metadataFlags, sidecarXmp } = await import('../js/forensics.js');
+  const { bell } = await import('../js/habits.js');
+  const flags = metadataFlags(new Uint8Array(4), { camera: 'A', software: 'Adobe Photoshop 25', date: '2026:01:01 10:00:00', modified: '2026:01:02 10:00:00' });
+  assert.equal(flags.filter((f) => f.level === 'look').length, 2);
+  assert.match(sidecarXmp({ rating: 4, keywords: ['a<b'] }), /xmp:Rating="4"[\s\S]*a&lt;b/);
+  const curve = bell([100, 200, 400]);
+  assert.ok(Math.abs(curve[20].value - 200) < 1e-6 && curve[20].height === 1);
+});
+
+test('spectrum finds a regular pattern, channels and Lab', async () => {
+  const { spectrum, channelValue, rgbToLab } = await import('../js/forensics.js');
+  const n = 64, stripes = Float32Array.from({ length: n * n }, (_, k) => 128 + 100 * Math.sin(2 * Math.PI * 8 * (k % n) / n));
+  const s = spectrum(stripes, n), mid = n / 2;
+  assert.ok(s[mid * n + mid + 8] > 240 && s[mid * n + mid - 8] > 240 && s[mid * n + mid + 20] < 120);
+  assert.equal(channelValue('bit7', 200, 200, 200), 255);
+  assert.ok(Math.abs(rgbToLab(255, 255, 255)[0] - 100) < 0.1);
+});

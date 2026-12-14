@@ -125,6 +125,7 @@ function normalise(a, b) {
     metering: METERING[b[0x9207]] || null,
     orientation: a[0x0112] || 1,
     date: str(b[0x9003]) || str(a[0x0132]),
+    modified: str(a[0x0132]),
     offset: str(b[0x9011]),
     location: a[0x8825] !== undefined, // only that a GPS block exists; the coordinates are never read
   };

@@ -62,6 +62,21 @@ export function toCsv(records) {
   return [head.join(','), ...records.map((r) => [r.file, r.camera, r.lens, r.date, r.focal, r.focal35, r.aperture, r.shutter, r.iso, r.ev, shootingMode(r)].map(cell).join(','))].join('\r\n');
 }
 
+export const NUMERIC = { focal: (r) => r.focal35 || r.focal, aperture: (r) => r.aperture, shutter: (r) => r.shutter, iso: (r) => r.iso };
+const SHOW = { focal: (v) => `${Math.round(v)} mm`, aperture: (v) => `f/${f1(v)}`, shutter: (v) => formatShutter(v), iso: (v) => `${Math.round(v)}` };
+
+/** A normal curve fitted in stops (powers of two), which is how camera settings are spaced. */
+export function bell(values, points = 41) {
+  const v = values.filter((x) => x > 0).map(Math.log2); if (v.length < 2) return null;
+  const mean = v.reduce((a, x) => a + x, 0) / v.length, sd = Math.sqrt(v.reduce((a, x) => a + (x - mean) ** 2, 0) / v.length);
+  if (!sd) return null;
+  return Array.from({ length: points }, (_, i) => { const x = mean - 3 * sd + (i * 6 * sd) / (points - 1); return { value: 2 ** x, height: Math.exp(-((x - mean) ** 2) / (2 * sd * sd)) }; });
+}
+
+let chartLib = null;
+const loadCharts = () => (chartLib ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = new URL('../vendor/chart.umd.min.js', import.meta.url).href; s.onload = () => ok(window.Chart); s.onerror = () => { chartLib = null; no(new Error('chart library')); }; document.head.append(s); }));
+const COLOURS = ['#4f9bff', '#ffb84a', '#ff6b7d', '#5fd3a6', '#b48cff', '#6fd6ff', '#f2e266', '#ff9d6b', '#9aa7c2', '#d96fd0'];
+
 export async function readDetails(file) {
   // The camera data sits near the start of the file. HEIC, PNG and WebP can keep it further in.
   const head = async (n) => parseExif(await file.slice(0, n).arrayBuffer());
@@ -70,7 +85,7 @@ export async function readDetails(file) {
 }
 
 export function initHabits({ root, esc, toast, pickFiles, pickFolder }) {
-  let records = [], failed = [], filters = {}, seen = new Set(), run = 0;
+  let records = [], failed = [], filters = {}, seen = new Set(), run = 0, type = 'bars', live = [];
   const $ = (s) => root.querySelector(s);
 
   function hide() { run++; document.body.classList.remove('multi-mode'); root.hidden = true; }
@@ -83,6 +98,7 @@ export function initHabits({ root, esc, toast, pickFiles, pickFolder }) {
     const act = e.target.closest('[data-h]')?.dataset.h, bar = e.target.closest('[data-dim]');
     if (bar) { const { dim, value } = bar.dataset; filters[dim] === value ? delete filters[dim] : (filters[dim] = value); draw(); root.querySelector(`[data-dim="${dim}"]`)?.focus(); }
     else if (act === 'back') hide();
+    else if (e.target.closest('[data-type]')) { type = e.target.closest('[data-type]').dataset.type; draw(); root.querySelector(`[data-type="${type}"]`)?.focus(); }
     else if (act === 'files') pickFiles();
     else if (act === 'folder') pickFolder();
     else if (act === 'clear') { filters = {}; draw(); }
@@ -111,6 +127,7 @@ export function initHabits({ root, esc, toast, pickFiles, pickFolder }) {
 
   function draw() {
     const body = $('#habit-body'); if (!body) return;
+    live.forEach((c) => c.destroy()); live = [];
     if (!records.length) { body.innerHTML = failed.length ? `<p class="notice-inline">None of those ${failed.length} files carry camera data. Screenshots and pictures from chat apps usually have it removed.</p>` : '<p>Add the originals from your camera or gallery. The more you add, the clearer the pattern.</p>'; return; }
     const shown = applyFilters(records, filters), dates = shown.map((r) => r.date).filter((d) => /^[12]/.test(d || '')).sort();
     const day = (d) => d.slice(0, 10).replaceAll(':', '-'), chosen = Object.values(filters);
@@ -119,14 +136,39 @@ export function initHabits({ root, esc, toast, pickFiles, pickFolder }) {
       const others = { ...filters }; delete others[dim.id];
       const rows = tally(applyFilters(records, others), dim); if (!rows.length) return '';
       const max = Math.max(...rows.map((r) => r.n)), total = rows.reduce((a, r) => a + r.n, 0);
+      const fitted = type === 'bell' && NUMERIC[dim.id] && bell(applyFilters(records, others).map(NUMERIC[dim.id]));
+      if (type === 'pie' || type === 'line' || fitted) return `<section class="card habit"><h3>${esc(dim.title)}</h3><div class="cbox"><canvas data-chart="${dim.id}" role="img" aria-label="${esc(dim.title)}: ${esc(rows.map((r) => `${r.label} ${r.n}`).join(', '))}"></canvas></div>${fitted ? '<p class="srcnote">A smooth curve fitted in stops. It summarises the spread and hides separate peaks.</p>' : ''}</section>`;
       return `<section class="card habit"><h3>${esc(dim.title)}</h3>${rows.map((r) => `<button type="button" class="hbar" data-dim="${dim.id}" data-value="${esc(r.label)}" aria-pressed="${filters[dim.id] === r.label}"><span class="hl">${esc(r.label)}</span><span class="ht"><i style="width:${(r.n / max) * 100}%"></i></span><span class="hn">${r.n} · ${Math.round((r.n / total) * 100)}%</span></button>`).join('')}</section>`;
     }).join('');
     body.innerHTML = `<div class="card sumline"><p><b>${shown.length} photo${shown.length === 1 ? '' : 's'}</b>${chosen.length ? ` matching ${esc(chosen.join(', '))} (of ${records.length})` : ''}${dates.length ? `, taken ${day(dates[0])} to ${day(dates.at(-1))}` : ''}.</p>
       <dl class="details">${typical(shown).map((t) => `<div><dt>Typical ${t.name.toLowerCase()}</dt><dd>${esc(t.median)}</dd><dd class="srcnote">middle half ${esc(t.from)} to ${esc(t.to)}</dd></div>`).join('')}</dl>
       <p class="srcnote">Tap a bar to see only those photos in every other chart. Tap it again to undo.</p>
       <div class="row">${chosen.length ? '<button type="button" class="btn ghost small" data-h="clear">Clear filters</button>' : ''}<button type="button" class="btn ghost small" data-h="csv">Download CSV</button><button type="button" class="btn ghost small" data-h="reset">Start over</button></div></div>
+      <div class="chips" role="group" aria-label="Chart type">${[['bars', 'Bars'], ['pie', 'Pie'], ['line', 'Line'], ['bell', 'Bell curve']].map(([k, l]) => `<button type="button" class="chip" data-type="${k}" aria-pressed="${type === k}">${l}</button>`).join('')}</div>
       <div class="hgrid">${charts}</div>
       ${failed.length ? `<details class="batch"><summary>${failed.length} file${failed.length === 1 ? '' : 's'} without readable camera data</summary><p class="srcnote">${failed.slice(0, 200).map(esc).join(', ')}${failed.length > 200 ? ' and more' : ''}</p></details>` : ''}`;
+    if (type !== 'bars') paint();
+  }
+
+  async function paint() {
+    const canvases = [...root.querySelectorAll('[data-chart]')], mine = type;
+    let Chart; try { Chart = await loadCharts(); } catch { return toast('The chart library could not load.'); }
+    for (const el of canvases) {
+      if (!el.isConnected || mine !== type) return;
+      const dim = DIMS.find((d) => d.id === el.dataset.chart), others = { ...filters }; delete others[dim.id];
+      const set = applyFilters(records, others), rows = tally(set, dim), curve = type === 'bell' ? bell(set.map(NUMERIC[dim.id])) : null;
+      const labels = curve ? curve.map((p) => SHOW[dim.id](p.value)) : rows.map((r) => r.label);
+      const data = curve ? { data: curve.map((p) => p.height), borderColor: COLOURS[0], backgroundColor: '#4f9bff33', fill: true, pointRadius: 0, tension: 0.3 }
+        : type === 'pie' ? { data: rows.map((r) => r.n), backgroundColor: rows.map((r, i) => COLOURS[i % COLOURS.length]), borderColor: '#0b0f19' }
+          : { data: rows.map((r) => r.n), borderColor: COLOURS[0], backgroundColor: COLOURS[0], pointRadius: 4, pointHitRadius: 12 };
+      const grid = { color: '#22293c' }, ticks = { color: '#9aa7c2', maxRotation: 60, autoSkip: true };
+      live.push(new Chart(el, { type: type === 'pie' ? 'pie' : 'line', data: { labels, datasets: [data] }, options: {
+        maintainAspectRatio: false, animation: false,
+        plugins: { legend: { display: type === 'pie', position: 'right', labels: { color: '#c7d0e4', boxWidth: 10 } }, tooltip: { enabled: !curve } },
+        scales: type === 'pie' ? {} : { x: { grid, ticks }, y: { grid, ticks: { ...ticks, precision: 0 }, beginAtZero: true, display: !curve } },
+        onClick: (ev, hit) => { if (curve || !hit.length) return; const value = rows[hit[0].index].label; filters[dim.id] === value ? delete filters[dim.id] : (filters[dim.id] = value); draw(); },
+      } }));
+    }
   }
 
   return { open, add };
