@@ -147,3 +147,8 @@ body.lights-out .legend { opacity: 0; }
   #helpbtn { display: none; }
   .top-nav .navbtn { font-size: .76rem; padding-inline: 7px; }
 }
+
+@media (max-width: 720px) { .themetxt { display: none; } }
+/* The tour box is placed every frame, so easing it would only make it trail behind a scrolling page. */
+.tour-hole { transition: none; }
+@media (max-width: 360px) { .top-nav { gap: 6px; } .top-nav a { font-size: .74rem; } .navtools { gap: 3px; } .top-nav .navbtn { min-width: 26px; padding-inline: 5px; } }
