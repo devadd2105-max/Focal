@@ -1,10 +1,17 @@
 # Focal
 
-A photo coach that runs entirely in your browser. Drop in a photo and Focal checks the framing, light, sharpness, colour and camera settings, then draws what to fix right on the picture.
+A photo coach that runs in your browser. Drop in a photo: machine-learning models find the faces, eyes, people and objects, a rule-based coach checks framing, light, sharpness, colour and camera settings, and Focal draws what to fix right on the picture.
 
 **Live site:** https://devadd2105-max.github.io/Focal/
 
-**Your photo never leaves the page.** It is decoded and analysed locally. There is no server, no upload and no storage.
+**Analysis stays on your device.** Photos are decoded and analysed locally, with no Focal server. The one exception is optional: if you press **Send to Gemini** with your own API key, that photo goes to Google.
+
+## Machine learning and AI
+
+- **Faces, eyes, bodies and objects** (on device): models from [Human](https://github.com/vladmandic/human), MIT. They drive the subject choice, blink and eye-focus checks, face light, crops through joints, eye line and room to look into.
+- **Aesthetic rating** (on device): a MobileNet [NIMA](https://arxiv.org/abs/1709.05424) model from [idealo](https://github.com/idealo/image-quality-assessment), Apache 2.0, trained on about 255,000 photo-contest pictures rated by their contestants (AVA). It gives a 1 to 10 rating, is shown beside the score and is not part of it.
+- **Ask Gemini** (optional, off until you use it): your key stays in your browser and is never part of this repository. The photo is re-encoded without camera data or location before it is sent. Google may use free-tier content to improve its products, and requires API users to be 18 or over.
+- The score and the findings come from readable rules, so every one can be traced to a measurement.
 
 ## What it checks
 
@@ -18,7 +25,8 @@ A photo coach that runs entirely in your browser. Drop in a photo and Focal chec
 
 - **Before and after:** every edit (straighten, crop, fix white balance) opens a draggable before/after slider, and the edited photo can be saved.
 - **Crop to a ratio:** one tap for 1:1, 4:5, 9:16, 16:9, 2:3, 3:2, A4 and more. The crop keeps the subject whole and on a strong point.
-- **Cull a shoot:** drop 3 to 100 photos and Focal ranks them, groups near-duplicates (perceptual hash), and flags soft, badly exposed or tilted frames. It cannot see closed eyes or expressions.
+- **Cull a shoot:** drop 3 to 100 photos and Focal ranks them, groups near-duplicates (perceptual hash), and flags soft, badly exposed or tilted frames. It flags likely blinks and soft eyes, but cannot judge expressions.
+- **My shooting habits:** add photos or a whole folder and see which cameras, lenses, focal lengths, apertures, shutter speeds, ISO values, modes, times of day and months you actually use. Tap any bar to filter the other charts, and export the list as CSV. Only the camera data is read.
 - **Compare two shots:** side by side, with a plain explanation of why one scores higher.
 - **Sharpness map and dust spots:** a soft-to-sharp heat map of the frame, and rings around isolated dark round blobs in smooth areas that look like sensor dust.
 - **Colour tools:** white-balance advice with a one-click neutral preview, and a colour-blind preview (protan, deutan, tritan) with a check of whether the subject still stands out.
@@ -32,12 +40,14 @@ Every finding is labelled **measured** (read from pixels) or **estimate** (a rul
 - **Lens hints:** vignetting and colour fringing estimated from pixels; distortion hints from focal length only.
 - **Learn and drills:** every finding has a plain-language lesson, 14 short drills with a daily pick, and shoot checklists for six situations.
 - **Cull upgrades:** keep or reject override, CSV export, burst picker with a sharpness zoom, batch ZIP export (ratio, straighten), and keyboard control (press ? for the list).
-- **Faces:** headroom, eye line and edge checks, and face-aware crops. These use the browser's Shape Detection API, which only some Chromium builds ship, so they are off elsewhere. The blink flag is an experimental heuristic.
+- **Photo details:** device, device type, date and time, shooting mode (including Pro or manual when the file records it), lens, aperture, shutter, ISO, metering, white balance and flash, from JPEG, TIFF-based RAW, PNG, WebP and HEIC.
+- **Subject advice:** recognises portraits, groups, pets, vehicles, food, objects, night, landscape and architecture, and gives starting settings and common mistakes for each.
+- **Judge's view:** the twelve elements competition judges weigh, estimated where the picture allows and left as questions where it does not.
 - **Share card, light and dark theme, text size and a 30-second tour.**
 
 ## Limits
 
-Focal is a rule engine with image maths, not a model. It reads your goal by matching keywords. It cannot judge emotion, story, originality, S-curves, juxtaposition or scale, so a low score does not mean a bad photograph. Dust spots are only possible spots. Ranking a shoot cannot reliably see closed eyes, expressions or the decisive moment; face and blink checks need a browser with face detection and were not tested against real faces. Colour-blind previews are simulations, not a clinical test. HEIC needs a browser that can decode it, and RAW files are read through their embedded JPEG preview.
+The detectors and the rating are estimates and will sometimes be wrong, for example with sunglasses, profiles, tiny faces or unusual objects. The rating reflects the taste of one contest community and cannot say why. Focal reads your goal by matching keywords and cannot judge emotion, story, originality, juxtaposition or scale, so a low score does not mean a bad photograph. Dust spots are only possible spots. Colour-blind previews are simulations, not a clinical test. HEIC needs a browser that can decode it, and RAW files are read through their embedded JPEG preview. The models are about 25 MB, downloaded once on first use.
 
 ## Run it
 
@@ -51,11 +61,11 @@ Then open http://localhost:8000. Run the tests with `node --test tests/*.test.mj
 
 ## How it is built
 
-Plain ES modules. `js/analyze.js` measures a photo, `js/geometry.js` finds lines, symmetry and space, `js/checks.js` turns measurements into findings and scores, `js/intent.js` reads goals, `js/settings.js` handles camera settings, `js/crops.js` suggests crops, `js/extras.js` (dust, white balance, colour-blind preview, duplicate hashing, ranking, comparing, RAW previews), `js/history.js` (local progress), `js/multi.js` (several photos at once), `js/app.js` and `js/overlay.js` are the interface. Images are `{ w, h, data }` RGBA objects so the same code runs in the browser and in the tests.
+Plain ES modules. `js/analyze.js` measures a photo, `js/geometry.js` finds lines, symmetry and space, `js/checks.js` turns measurements into findings and scores, `js/intent.js` reads goals, `js/settings.js` handles camera settings, `js/crops.js` suggests crops, `js/vision.js` and `js/aesthetic.js` run the models, `js/people.js` and `js/scene.js` judge what they find, `js/knowledge.js` holds the per-subject advice, `js/gemini.js` is the optional Gemini call, `js/extras.js` (dust, white balance, colour-blind preview, duplicate hashing, ranking, comparing, RAW previews), `js/history.js` (local progress), `js/multi.js` (several photos at once), `js/app.js` and `js/overlay.js` are the interface. Images are `{ w, h, data }` RGBA objects so the same code runs in the browser and in the tests.
 
 ## Licence
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`. The models in `vision/` keep their own licences: see `vision/NOTICE.md` and `vision/aesthetic/NOTICE.md`.
 
 ## Editor layout
 

@@ -4,6 +4,7 @@
 // A stated goal can re-weight findings or mark a "fault" as deliberate (see intent.js).
 import { mergeGoals } from './intent.js';
 import { settingsFindings } from './settings.js';
+import { peopleFindings } from './people.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const f1 = (v) => (Math.round(v * 10) / 10).toString();
@@ -14,6 +15,8 @@ const nearest = (pt, pts) => pts.map((p) => ({ p, d: dist(pt, p) })).sort((a, b)
 
 export const WEIGHTS = { exposure: 16, clipHi: 12, clipLo: 9, contrast: 8, focus: 26, noise: 12, isolationFault: 10, shake: 14, iso: 5, aperture: 4, horizon: 14, horizonPos: 4, orient: 3, merger: 5, verticals: 8, tangent: 6, cut: 8, placement: 10, subject: 8, small: 6, balance: 5, headroom: 6, cast: 9, saturation: 4, wbmode: 3, evcomp: 4, flash: 4, haze: 4, actionShutter: 10 };
 export const GROUP_OF = { exposure: 'light', clipHi: 'light', clipLo: 'light', contrast: 'light', evcomp: 'light', flash: 'light', haze: 'light', focus: 'focus', noise: 'focus', isolationFault: 'focus', shake: 'focus', iso: 'focus', aperture: 'focus', actionShutter: 'focus', horizon: 'comp', horizonPos: 'comp', orient: 'comp', merger: 'comp', verticals: 'comp', tangent: 'comp', cut: 'comp', placement: 'comp', subject: 'comp', small: 'comp', balance: 'comp', headroom: 'comp', cast: 'colour', saturation: 'colour', wbmode: 'colour' };
+Object.assign(WEIGHTS, { eyesClosed: 18, eyeFocus: 20, groupSharp: 8, faceClip: 9, faceLight: 11, catchlight: 0, faceCut: 9, eyeLine: 5, lookRoom: 5, jointCut: 6 });
+Object.assign(GROUP_OF, { eyesClosed: 'focus', eyeFocus: 'focus', groupSharp: 'focus', faceClip: 'light', faceLight: 'light', catchlight: 'light', faceCut: 'comp', eyeLine: 'comp', lookRoom: 'comp', jointCut: 'comp' });
 Object.assign(WEIGHTS, { distraction: 5, glare: 5, clutter: 6, blends: 7, lightCharacter: 0, metering: 0 });
 Object.assign(GROUP_OF, { distraction: 'comp', glare: 'comp', clutter: 'comp', blends: 'comp', lightCharacter: 'light', metering: 'light' });
 export const GROUP_LABEL = { light: 'Light', focus: 'Sharpness', comp: 'Composition', colour: 'Colour', impact: 'Impact' };
@@ -77,6 +80,7 @@ function baseFindings(m, settings, goalIds) {
   if (fs.state === 'blurry' || fs.state === 'soft') {
     const blurry = fs.state === 'blurry';
     add({ id: 'focus', title: blurry ? 'Blurry' : 'Slightly soft', severity: blurry ? 0.9 : 0.5, measure: fs.acuity != null ? `edge sharpness ${f1(fs.acuity * 100)} (sharp photos read 10 or more)` : 'low edge detail', summary: blurry ? 'Even the sharpest area is blurred.' : 'The sharpest areas are not fully crisp.', why: 'Edges are spread over several pixels. That is either missed focus, subject motion or camera shake.', fix: 'Use a faster shutter (at least 1 over your focal length), brace the camera, and focus on the subject. For a moving subject go to 1/500 s or faster.', overlay: 'focus' });
+    if (m.motion) add({ id: 'motionBlur', state: 'info', confidence: 'estimated', title: `Smeared ${m.motion.axis}`, summary: `Edges blur ${m.motion.axis} much more than the other way. That points to camera shake or a moving subject rather than missed focus: a faster shutter is the fix.` });
   } else if (fs.state === 'noisy') add({ id: 'focus', state: 'info', title: 'Focus is hard to judge', summary: 'Heavy noise hides fine detail, so sharpness cannot be measured reliably.', confidence: 'estimated' });
   else if (fs.state === 'nodetail') add({ id: 'focus', state: 'info', title: 'No fine detail to judge', summary: 'The picture is too smooth to measure focus.', confidence: 'estimated' });
   else add({ id: 'focus', state: 'good', title: 'Sharpness', measure: fs.acuity != null ? `edge sharpness ${f1(fs.acuity * 100)}` : 'crisp detail', summary: 'Edges are crisp where the camera focused.', overlay: 'focus' });
@@ -168,6 +172,12 @@ function baseFindings(m, settings, goalIds) {
   }
 
   for (const f of settingsFindings(m, settings, goalIds, fs)) add(f);
+  if (!m.people) return out;
+  // With faces found, the face-aware checks replace the rough whole-subject ones.
+  const replaced = new Set(['headroom', 'cut', 'small', 'orient', 'subject', 'isolationFault']);
+  const rest = out.filter((f) => !replaced.has(f.id));
+  out.length = 0; out.push(...rest);
+  for (const f of peopleFindings(m.people, { acuity: m.sharp.acuity })) add(f);
   return out;
 }
 

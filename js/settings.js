@@ -3,13 +3,20 @@
 // are used to check whether the settings actually produced a problem.
 import { formatShutter } from './exif.js';
 
-export const SETTINGS_IDS = ['shake', 'actionShutter', 'iso', 'aperture', 'wbmode', 'evcomp', 'flash', 'exposurePlan'];
+export const SETTINGS_IDS = ['shake', 'actionShutter', 'iso', 'aperture', 'wbmode', 'evcomp', 'flash', 'exposurePlan', 'hyperfocal'];
 const F_STOPS = [1, 1.2, 1.4, 1.8, 2, 2.8, 3.5, 4, 4.5, 5.6, 6.3, 8, 9, 11, 13, 16, 22];
 const SHUTTERS = [1 / 8000, 1 / 4000, 1 / 2000, 1 / 1000, 1 / 500, 1 / 250, 1 / 125, 1 / 60, 1 / 30, 1 / 15, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8, 15, 30];
 const ISOS = [50, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 51200];
 const near = (arr, v) => arr.reduce((b, x) => (Math.abs(Math.log2(x / v)) < Math.abs(Math.log2(b / v)) ? x : b), arr[0]);
 const fmtF = (f) => `f/${+f.toFixed(1)}`;
 const f1 = (v) => (Math.round(v * 10) / 10).toString();
+
+/** Nearest distance to focus for everything from half that distance to the horizon to look sharp. Metres, or null. */
+export function hyperfocal(s) {
+  if (!s?.aperture || !s.focal || !s.focal35) return null;
+  const crop = s.focal35 / s.focal, coc = 0.03 / crop;
+  return (s.focal * s.focal / (s.aperture * coc) + s.focal) / 1000;
+}
 
 export function describeSettings(s) {
   if (!s) return [];
@@ -50,6 +57,9 @@ export function settingsFindings(m, s, goalIds, fs) {
       out.push({ id: 'aperture', state: 'good', title: 'Aperture and depth of field', measure: fmtF(a), summary: a <= 2.8 ? `${fmtF(a)} is wide open${blur ? ', and the background is clearly softer than the subject' : ', so only a thin slice should be sharp'}.` : a >= 8 ? `${fmtF(a)} keeps most of the scene in focus.` : `${fmtF(a)} gives a balanced depth of field.` });
     }
   }
+  const H = hyperfocal(s);
+  if (H && H < 200 && (goalIds.includes('landscape') || m.scene?.kind === 'landscape'))
+    out.push({ id: 'hyperfocal', state: 'info', confidence: 'estimated', title: 'Front-to-back sharpness', measure: `hyperfocal about ${H < 10 ? f1(H) : Math.round(H)} m`, summary: `With these settings, focusing about ${H < 10 ? f1(H) : Math.round(H)} m away keeps everything from about ${H / 2 < 10 ? f1(H / 2) : Math.round(H / 2)} m to the horizon acceptably sharp.` });
   if (s.wb) {
     const warm = m.colour.warm;
     if (s.wb === 'auto' && Math.abs(warm) > 0.8) out.push({ id: 'wbmode', state: 'info', title: 'Auto white balance, strong cast', summary: `Auto white balance left a ${warm > 0 ? 'warm' : 'cool'} cast. Cameras often keep some warmth on purpose, and scenes with one dominant colour fool them.`, fix: 'Try a preset (daylight, cloudy, tungsten) or a custom white balance from a grey card.', confidence: 'estimated' });

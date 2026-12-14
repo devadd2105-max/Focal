@@ -91,12 +91,26 @@ export function draw(canvas, m, ev, state, assets) {
     if (!ok) { const my = (hz.y0 + hz.y1) / 2; g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5; g.setLineDash([6, 6]); line(g, 0, Y(my), W, Y(my)); g.setLineDash([]); }
     g.shadowBlur = 0; tag(g, ok ? 'Level' : `${Math.abs(a).toFixed(1)}° ${a > 0 ? 'clockwise' : 'anticlockwise'}`, X(hz.x0) + 8, Y(Math.min(hz.y0, hz.y1)) - 30, ok ? CYAN : AMBER, W, H);
   }
+  if (state.seen && assets.vision) {
+    const v = assets.vision; g.lineWidth = 2; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 3;
+    for (const t of v.objects.filter((t) => t.score >= 0.33 && !(t.label === 'person' && v.faces.length))) {
+      g.strokeStyle = BLUE; g.setLineDash([6, 4]); g.strokeRect(X(t.x), Y(t.y), X(t.w), Y(t.h)); g.setLineDash([]); tag(g, t.label, X(t.x) + 4, Y(t.y) + 4, BLUE, W, H);
+    }
+    const people = m.people?.faces || [];
+    v.faces.forEach((f, i) => {
+      const p = people[i], shut = p?.closed;
+      g.strokeStyle = shut ? AMBER : CYAN; g.strokeRect(X(f.x), Y(f.y), X(f.w), Y(f.h));
+      for (const e of f.eyes) { g.beginPath(); g.ellipse(X(e.x), Y(e.y), Math.max(4, X(e.size) * 0.7), Math.max(3, X(e.size) * 0.45), 0, 0, 7); g.stroke(); }
+      if (shut) tag(g, 'Eyes closed?', X(f.x), Y(f.y) - 26, AMBER, W, H);
+    });
+    g.shadowBlur = 0;
+  }
   if (state.subject && m.subject) {
     const s = m.subject; g.shadowBlur = 0; g.lineWidth = 2.5; g.strokeStyle = CYAN; g.setLineDash([]);
     const x = X(s.x0), y = Y(s.y0), w = X(s.x1 - s.x0), h = Y(s.y1 - s.y0), c = Math.min(18, w / 3, h / 3);
     for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { g.beginPath(); g.moveTo(px + dx * c, py); g.lineTo(px, py); g.lineTo(px, py + dy * c); g.stroke(); }
     g.fillStyle = CYAN; g.beginPath(); g.arc(X(s.cx), Y(s.cy), 4, 0, 7); g.fill();
-    tag(g, 'Main subject (estimate)', x, y - 28, CYAN, W, H);
+    tag(g, s.label ? `Main subject: ${s.label}` : 'Main subject (estimate)', x, y - 28, CYAN, W, H);
     g.lineWidth = 1.5; g.strokeStyle = 'rgba(79,155,255,.55)'; g.setLineDash([4, 4]);
     for (const b of m.blobs.slice(1, 4)) g.strokeRect(X(b.x0), Y(b.y0), X(b.x1 - b.x0), Y(b.y1 - b.y0)); g.setLineDash([]);
   }

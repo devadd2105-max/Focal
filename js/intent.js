@@ -2,7 +2,7 @@
 // which "faults" are actually the point of the picture (embrace), and which techniques it
 // should be using (expects). Matching is keyword based: it is a rule engine, not language understanding.
 
-const faultsRuleBased = ['horizon', 'verticals', 'tangent', 'cut', 'placement', 'subject', 'small', 'balance', 'headroom', 'exposure', 'clipLo', 'clipHi', 'contrast', 'cast', 'saturation'];
+const faultsRuleBased = ['horizon', 'verticals', 'tangent', 'cut', 'placement', 'subject', 'small', 'balance', 'headroom', 'exposure', 'clipLo', 'clipHi', 'contrast', 'cast', 'saturation', 'eyesClosed', 'faceLight', 'faceCut', 'eyeLine', 'lookRoom', 'jointCut'];
 
 export const GOALS = [
   { id: 'portrait', label: 'Portrait', words: ['portrait', 'headshot', 'selfie', 'face', 'people', 'person', 'model', 'wedding', 'graduation', 'family'],
@@ -39,7 +39,7 @@ export const GOALS = [
     tips: ['Use a tripod or brace the camera.', 'Expose for the lights, not the dark.'] },
   { id: 'silhouette', label: 'Silhouette', words: ['silhouette', 'backlit', 'backlight', 'sunset', 'sunrise', 'golden hour', 'contre-jour', 'contre jour', 'shadow figure'],
     blurb: 'A dark shape against a bright sky: expose for the sky and let the subject go black.',
-    w: { cast: 0.4 }, embrace: { exposure: 'Underexposing the subject is the point of a silhouette.', clipLo: 'Solid black shapes are what you want.', clipHi: 'A bright sun disc will clip, and that is normal.', contrast: 'Strong contrast makes a silhouette.', cast: 'A warm sky is the goal.' }, expects: ['silhouette', 'negativeSpace'],
+    w: { cast: 0.4 }, embrace: { exposure: 'Underexposing the subject is the point of a silhouette.', clipLo: 'Solid black shapes are what you want.', clipHi: 'A bright sun disc will clip, and that is normal.', contrast: 'Strong contrast makes a silhouette.', faceLight: 'A dark face is the point of a silhouette.', cast: 'A warm sky is the goal.' }, expects: ['silhouette', 'negativeSpace'],
     tips: ['Meter on the sky.', 'Pick a subject with a recognisable outline.'] },
   { id: 'minimalism', label: 'Minimalism', words: ['minimal', 'minimalism', 'minimalist', 'simple', 'clean', 'empty', 'negative space', 'sparse', 'lonely', 'lone'],
     blurb: 'One small element in lots of calm space.',
@@ -100,6 +100,9 @@ export function mergeGoals(goals) {
 export function suggestGoal(m) {
   const L = m.light, I = m.impact, s = m.subject, hz = m.lines.horizon;
   if (!L || !I) return null;
+  // What was actually recognised beats a guess from tones and lines.
+  const seen = m.scene?.detected ? { portrait: ['portrait', 'a face fills a good part of the frame'], group: ['portrait', 'several faces'], pet: ['nature', 'an animal is the subject'], food: ['food', 'food or drink is the subject'], people: ['street', 'people in a wider scene'] }[m.scene.kind] : null;
+  if (seen) return { id: seen[0], why: seen[1] };
   const wide = m.size.w >= m.size.h * 1.2;
   const levelHorizon = hz && !hz.converging && Math.abs(hz.angle) <= 6 && hz.len >= 0.6;
   if (L.evMid < -2.2 && (L.p99 > 200 || I.vHi > 200)) return { id: 'night', why: 'dark overall with a few bright lights' };

@@ -3,6 +3,8 @@
 import { luma, downscale, boxBlur, sobel, percentile, components, rgbToHsv, clamp } from './pixels.js';
 import { geometry } from './geometry.js';
 import { impactMetrics } from './impact.js';
+import { measurePeople } from './people.js';
+import { detectedSubject, classify } from './scene.js';
 
 const srgbToLin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 
@@ -70,6 +72,19 @@ function noiseEstimate(g, w, h, lo, hi) {
     s += Math.abs(r); n++;
   }
   return n < w * h * 0.01 ? null : (Math.sqrt(Math.PI / 2) * s / (6 * n));
+}
+
+/** Camera shake and moving subjects blur edges in one direction only. Compare upright edges with level ones. */
+export function directionalBlur(g, w, h, noise = 0) {
+  const gs = boxBlur(g, w, h, 1), { gx, gy, mag } = sobel(gs, w, h), lap = laplacian(gs, w, h), gate = Math.max(30, 9 * noise), x = [], y = [];
+  for (let i = 0; i < mag.length; i++) {
+    if (mag[i] <= gate) continue;
+    if (Math.abs(gx[i]) > 2.4 * Math.abs(gy[i])) x.push(lap[i] / mag[i]); else if (Math.abs(gy[i]) > 2.4 * Math.abs(gx[i])) y.push(lap[i] / mag[i]);
+  }
+  if (x.length < 150 || y.length < 150) return null;
+  const q = (v) => { v.sort((a, b) => a - b); return v[Math.floor(v.length * 0.75)]; };
+  const ax = q(x), ay = q(y), lo = Math.min(ax, ay), hi = Math.max(ax, ay);
+  return hi / Math.max(lo, 1e-4) >= 1.7 && lo < 0.075 ? { axis: ax < ay ? 'sideways' : 'up and down', ratio: hi / Math.max(lo, 1e-4) } : null;
 }
 
 /* --------------------------------------------------------------- saliency */
@@ -144,7 +159,8 @@ function colourStats(img) {
 }
 
 /* ----------------------------------------------------------------- driver */
-export function analyze(src) {
+/** vision (optional) is what the on-device models found: { faces, objects, bodies }. */
+export function analyze(src, { vision = null } = {}) {
   const big = downscale(src, 1024), work = downscale(src, 360), small = downscale(src, 96), line = downscale(src, 240);
   const light = lightStats(work), sharp = sharpness(big), gBig = sharp.g;
   const noiseAll = noiseEstimate(gBig, big.w, big.h, 8, 247), noiseShadow = noiseEstimate(gBig, big.w, big.h, 8, 70);
@@ -155,7 +171,20 @@ export function analyze(src) {
   let acuity = null;
   { const gate = Math.max(30, 9 * (noiseAll || 0)), vals = []; for (let i = 0; i < sharp.grad.length; i++) if (sharp.grad[i] > gate) vals.push(sharp.lap[i] / sharp.grad[i]);
     if (vals.length >= 80) { vals.sort((a, b) => a - b); acuity = vals[Math.floor(vals.length * 0.75)]; } }
-  const sal = saliency(small, sharp), blobs = blobsFrom(sal), colour = colourStats(work);
+  const sal = saliency(small, sharp), found = blobsFrom(sal), colour = colourStats(work);
+  const people = measurePeople(downscale(src, 1600), vision), seen = detectedSubject(vision, people);
+  let blobs = found;
+  if (seen) {
+    // What was recognised outranks what merely has contrast: it leads the list, and counts in the saliency map.
+    for (let y = 0; y < sal.h; y++) for (let x = 0; x < sal.w; x++) {
+      const u = (x + 0.5) / sal.w, v = (y + 0.5) / sal.h, i = y * sal.w + x;
+      const ex = (u - (seen.x0 + seen.x1) / 2) / ((seen.x1 - seen.x0) / 2), ey = (v - (seen.y0 + seen.y1) / 2) / ((seen.y1 - seen.y0) / 2);
+      if (ex * ex + ey * ey <= 1) sal.map[i] = Math.max(sal.map[i], 0.7);
+    }
+    const inside = (b) => b.cx >= seen.x0 && b.cx <= seen.x1 && b.cy >= seen.y0 && b.cy <= seen.y1;
+    const others = found.filter((b) => !inside(b));
+    blobs = [{ ...seen, mass: Math.max(1, ...others.map((b) => b.mass)) * 1.6 }, ...others].slice(0, 6);
+  }
   const geo = geometry({ small, line, work, sal, blobs, sharp });
   const subject = blobs[0] || null;
   const impact = impactMetrics({ lab: toLab(small), sal, subject, work, light, colour });
@@ -169,8 +198,10 @@ export function analyze(src) {
     for (let ty = 0; ty < T; ty++) for (let tx = 0; tx < T; tx++) { const cx = (tx + 0.5) / T, cy = (ty + 0.5) / T, v = sharp.tiles[ty * T + tx]; if (cx >= subject.x0 && cx <= subject.x1 && cy >= subject.y0 && cy <= subject.y1) { inS += v; inN++; } else { outS += v; outN++; } }
     if (inN && outN) isolation = { ratio: (inS / inN) / Math.max(outS / outN, 0.5), inside: inS / inN, outside: outS / outN };
   }
+  const motion = directionalBlur(gBig, big.w, big.h, noiseAll || 0);
+  const scene = classify({ light, lines: geo.lines, size: { w: src.w, h: src.h } }, vision, people, seen);
   return {
-    size: { w: src.w, h: src.h }, aspect: src.w / src.h, light, sharp: { acuity, p90: sharp.p90, top: sharp.top, median: sharp.median, area: sharp.area, tiles: Array.from(sharp.tiles), T: sharp.T },
+    people, scene, motion, size: { w: src.w, h: src.h }, aspect: src.w / src.h, light, sharp: { acuity, p90: sharp.p90, top: sharp.top, median: sharp.median, area: sharp.area, tiles: Array.from(sharp.tiles), T: sharp.T },
     noise: { sigma: noiseAll, shadow: noiseShadow }, blobs, subject, sal, colour, isolation, impact, focus: { w: work.w, h: work.h, mask: peak }, ...geo,
   };
 }

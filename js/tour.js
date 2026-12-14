@@ -7,7 +7,7 @@ const STEPS = [
   { sel: '#t-crops', title: 'Crops and shapes', text: 'Suggested crops, and one-tap exact shapes such as 4:5 or 9:16, placed to keep your subject whole.', tab: 'crops' },
   { sel: '#t-edits', title: 'Try the fix', text: 'Brighten, lift shadows, recover highlights or sharpen. Each edit opens a before and after slider, and you can save the result.', tab: 'edits' },
   { sel: '#t-learn', title: 'Practise', text: 'A daily challenge that Focal can actually grade, plus short checklists for the next time you shoot.', tab: 'learn' },
-  { sel: '#helpbtn', title: 'Shortcuts', text: 'Press ? at any time for the keyboard shortcuts. Your photo never leaves this page.' },
+  { sel: '#helpbtn', title: 'Shortcuts', text: 'Press ? at any time for the keyboard shortcuts. Analysis stays on your device.' },
 ];
 
 export function startTour({ ready, selectTab }) {

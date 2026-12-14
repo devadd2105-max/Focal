@@ -23,19 +23,22 @@
   <section class="how" id="how" aria-labelledby="how-h">
     <h2 id="how-h">How Focal works</h2>
     <details open><summary>What it measures</summary><div class="d-body">
-      <p>Focal shrinks your photo and measures it with ordinary image maths. There is no AI model and no server.</p>
+      <p>Focal measures your photo with image maths and looks at it with small machine-learning models. All of this runs in your browser, with no Focal server.</p>
       <ul>
+        <li><b>Faces, eyes, bodies and objects.</b> Trained detection models find them, so Focal knows what the subject is and can check for blinks, soft eyes, dark faces and awkward crops.</li>
+        <li><b>Appeal.</b> A neural network trained on about 255,000 photo-contest pictures and the ratings they received gives a mark from 1 to 10. It cannot say why, so it is shown beside the score and is not part of it.</li>
         <li><b>Light.</b> A histogram, the median brightness against middle grey, and how many pixels are pure white or pure black.</li>
         <li><b>Sharpness.</b> How steep the strongest edges are, with the noise floor taken off so grain is not mistaken for detail.</li>
         <li><b>The subject.</b> A saliency map: areas that stand out in colour, brightness and sharpness. The biggest cluster is treated as your subject.</li>
         <li><b>Lines.</b> A Hough transform finds long straight lines. The flattest strong one is the horizon, and lines that meet give a vanishing point.</li>
         <li><b>Shape and colour.</b> Mirror symmetry, empty areas, repeating patterns, dominant colours and colour casts.</li>
-        <li><b>Camera settings.</b> Aperture, shutter speed, ISO and more are read from the JPEG's EXIF data, or typed in by you, then checked against what the pixels show.</li>
+        <li><b>Camera settings.</b> Device, date, shooting mode, aperture, shutter speed, ISO and more are read from the file's EXIF data, or typed in by you, then checked against what the pixels show.</li>
       </ul>
     </div></details>
     <details><summary>Shoots, comparisons and progress</summary><div class="d-body">
-      <p>Ranking a set and comparing two shots reuse the same checks on each photo. Near-duplicates are found by shrinking each photo to a 9 by 8 grid and comparing which neighbouring cells are brighter (a difference hash), so resized or lightly edited copies still match. Focal cannot see closed eyes or expressions, so check faces yourself.</p>
-      <p>Dust spots are small, dark, round blobs found in smooth areas only; busy areas are skipped because texture would give false alarms. The colour-blind preview applies published colour-vision matrices in linear light. If you turn on progress tracking, only scores, flagged problems and file names are saved in this browser's local storage. Nothing leaves your device, and you can clear it at any time.</p>
+      <p>Ranking a set and comparing two shots reuse the same checks on each photo. Near-duplicates are found by shrinking each photo to a 9 by 8 grid and comparing which neighbouring cells are brighter (a difference hash), so resized or lightly edited copies still match. Focal flags likely blinks and soft eyes but cannot judge expressions, so check faces yourself.</p>
+      <p>My shooting habits reads only the camera data near the start of each file, never the picture or the location, and charts it in this tab. Nothing is saved unless you download the CSV.</p>
+      <p>Dust spots are small, dark, round blobs found in smooth areas only; busy areas are skipped because texture would give false alarms. The colour-blind preview applies published colour-vision matrices in linear light. If you turn on progress tracking, only scores, flagged problems and file names are saved in this browser's local storage. You can clear it at any time.</p>
     </div></details>
     <details><summary>Measured or estimated?</summary><div class="d-body">
       <p>Every finding is labelled. <b>Measured</b> means it comes straight from the pixels, such as the histogram or horizon angle. <b>Estimate</b> means a rule of thumb that can be wrong, such as "foreground layer" or "frame within a frame". Treat estimates as prompts to look again, not verdicts.</p>
@@ -47,10 +50,11 @@
       <p>Focal cannot judge emotion, storytelling, originality, S-curves, juxtaposition or scale. A photo can score low and still be a good photograph. Use the score as a checklist, not a grade of your eye.</p>
     </div></details>
     <details><summary>Privacy</summary><div class="d-body">
-      <p>Your photo is decoded and analysed in this browser tab. It is never sent anywhere, and Focal keeps no copy. Closing the tab removes it. Straighten, crop and colour fixes work on a copy in memory, and the download is saved on your own device.</p>
+      <p>Your photo is decoded and analysed in this browser tab, and Focal keeps no copy. Closing the tab removes it. Straighten, crop and colour fixes work on a copy in memory, and the download is saved on your own device.</p>
+      <p><b>Ask Gemini is the exception, and only if you use it.</b> Pressing Send to Gemini with your own API key sends a re-encoded copy of the photo (without camera data or location), your goal and Focal's scores to Google. On a free key Google may use this to improve its products and people may review it. Google requires API users to be 18 or over. The key is kept only in this browser, and only if you ask Focal to remember it.</p>
     </div></details>
   </section>
 </main>
-<footer class="foot wrap"><p>Made by <a href="https://github.com/devadd2105-max">Devadarshan</a>. Open source on <a href="https://github.com/devadd2105-max/focal">GitHub</a>. Your photos are analysed in your browser and never uploaded.</p></footer>
+<footer class="foot wrap"><p>Made by <a href="https://github.com/devadd2105-max">Devadarshan</a>. Open source on <a href="https://github.com/devadd2105-max/focal">GitHub</a>. Photos are analysed in your browser. One is sent to Google only if you press “Send to Gemini”.</p></footer>
 </body>
 </html>

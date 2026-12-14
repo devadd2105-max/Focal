@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Focal: a photo coach that runs in your browser</title>
-<meta name="description" content="Drop in a photo and Focal checks framing, light, sharpness, colour and camera settings, then shows what to fix right on the picture. Nothing is uploaded.">
+<meta name="description" content="Drop in a photo and Focal finds faces, eyes and objects, checks framing, light, sharpness, colour and camera settings, then shows what to fix on the picture.">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
@@ -33,9 +33,9 @@
   <section class="hero" id="hero">
     <div class="hero-in">
       <div class="hero-copy">
-    <h1>A photo coach that works on the picture itself.</h1>
-    <p class="lead">Drop in a photo. Focal checks the framing, light, sharpness, colour and camera settings, then draws what to fix right on the photo.</p>
-    <p class="priv"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 9V6.5a5 5 0 0 1 10 0V9h1v8H4V9Zm2 0h6V6.5a3 3 0 0 0-6 0Z" fill="currentColor"/></svg><span><strong>Your photo never leaves this page.</strong> It is analysed inside your browser and is not uploaded or stored.</span></p>
+    <h1>A photo coach that sees what’s in the picture.</h1>
+    <p class="lead">Drop in a photo. Focal finds the faces, eyes and objects, checks framing, light, sharpness, colour and camera settings, then draws what to fix right on the photo.</p>
+    <p class="priv"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 9V6.5a5 5 0 0 1 10 0V9h1v8H4V9Zm2 0h6V6.5a3 3 0 0 0-6 0Z" fill="currentColor"/></svg><span><strong>Your photo never leaves this page.</strong> Analysis runs inside your browser. It is only sent anywhere if you choose “Ask Gemini”.</span></p>
     <p class="hero-act"><button type="button" class="btn ghost" id="tourbtn">Take a 30-second tour</button></p>
       </div>
       <button type="button" class="hero-demo" id="herodemo" aria-label="Try Focal on a sample photo: a tilted seaside">
@@ -45,6 +45,13 @@
       </button>
     </div>
   </section>
+
+  <ul class="feats" id="feats">
+    <li><b>Knows your subject</b><span>Faces, people, animals and everyday objects lead the composition checks.</span></li>
+    <li><b>Checks the eyes</b><span>Blinks, missed focus, backlit faces and awkward crops.</span></li>
+    <li><b>Reads the file</b><span>Device, date, lens, shooting mode and exposure settings.</span></li>
+    <li><b>Coaches the next shot</b><span>Starting settings, common mistakes and what to try for that subject.</span></li>
+  </ul>
 
   <section class="card intent" aria-labelledby="intent-h">
     <div class="intent-text">
@@ -71,9 +78,12 @@
     <input id="file" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.nrw,.arw,.orf,.rw2,.raf,.pef,.srw">
     <input id="series-file" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.nrw,.arw,.orf,.rw2,.raf,.pef,.srw" tabindex="-1">
     <input id="compare-file" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.nrw,.arw,.orf,.rw2,.raf,.pef,.srw" tabindex="-1">
+    <input id="habit-file" class="visually-hidden" type="file" multiple accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.nrw,.arw,.orf,.rw2,.raf,.pef,.srw" tabindex="-1">
+    <input id="habit-folder" class="visually-hidden" type="file" webkitdirectory tabindex="-1">
     <div class="multi-entry">
       <button type="button" class="btn ghost" id="open-series"><b>Cull a shoot</b><span>Rank 3 to 100 photos, find near-duplicates and rejects</span></button>
       <button type="button" class="btn ghost" id="open-compare"><b>Compare two shots</b><span>See why one version beats the other</span></button>
+      <button type="button" class="btn ghost" id="open-habits"><b>My shooting habits</b><span>Lenses, settings and times across thousands of photos</span></button>
     </div>
     <div class="samples">
       <p class="samples-l">No photo handy? Try a sample.</p>
@@ -89,6 +99,7 @@
       <div class="vbar">
         <div class="vtools" role="group" aria-label="Overlays on the photo">
           <label class="sel"><span>Grid</span><select id="gridsel"><option value="off">Off</option><option value="thirds">Thirds</option><option value="golden">Golden ratio</option><option value="diagonals">Diagonals</option><option value="axis">Centre line</option></select></label>
+          <button type="button" class="tgl" data-ov="seen" aria-pressed="false" title="Faces, eyes and objects (R)">Faces &amp; objects</button>
           <button type="button" class="tgl" data-ov="subject" aria-pressed="false" title="Subject (O)">Subject</button>
           <button type="button" class="tgl" data-ov="lines" aria-pressed="false" title="Lines (N)">Lines</button>
           <button type="button" class="tgl" data-ov="horizon" aria-pressed="false" title="Horizon (H)">Horizon</button>
@@ -122,21 +133,27 @@
         <div class="bars" id="bars"></div>
         <p class="goalline" id="goalline" hidden></p>
       </div>
+      <div class="card seen" id="seen" aria-live="polite"></div>
       <div class="card first" id="first"></div>
+      <div class="card detailsbox" id="details"></div>
 
       <div class="tabs" role="tablist" aria-label="Report sections" id="tabs">
         <button role="tab" id="t-overview" aria-controls="p-overview" aria-selected="true">Overview</button>
+        <button role="tab" id="t-subject" aria-controls="p-subject" aria-selected="false" tabindex="-1">Subject</button>
         <button role="tab" id="t-comp" aria-controls="p-comp" aria-selected="false" tabindex="-1">Composition</button>
         <button role="tab" id="t-light" aria-controls="p-light" aria-selected="false" tabindex="-1">Light and colour</button>
         <button role="tab" id="t-focus" aria-controls="p-focus" aria-selected="false" tabindex="-1">Sharpness</button>
-        <button role="tab" id="t-set" aria-controls="p-set" aria-selected="false" tabindex="-1">Camera settings</button>
+        <button role="tab" id="t-set" aria-controls="p-set" aria-selected="false" tabindex="-1">Camera</button>
         <button role="tab" id="t-crops" aria-controls="p-crops" aria-selected="false" tabindex="-1">Crops</button>
         <button role="tab" id="t-edits" aria-controls="p-edits" aria-selected="false" tabindex="-1">Edits</button>
         <button role="tab" id="t-learn" aria-controls="p-learn" aria-selected="false" tabindex="-1">Learn</button>
         <button role="tab" id="t-progress" aria-controls="p-progress" aria-selected="false" tabindex="-1">Progress</button>
+        <button role="tab" id="t-judge" aria-controls="p-judge" aria-selected="false" tabindex="-1">Judge's view</button>
+        <button role="tab" id="t-ai" aria-controls="p-ai" aria-selected="false" tabindex="-1">Ask Gemini</button>
         <button role="tab" id="t-tech" aria-controls="p-tech" aria-selected="false" tabindex="-1">All techniques</button>
       </div>
       <div class="panel" id="p-overview" role="tabpanel" aria-labelledby="t-overview" tabindex="0"></div>
+      <div class="panel" id="p-subject" role="tabpanel" aria-labelledby="t-subject" tabindex="0" hidden></div>
       <div class="panel" id="p-comp" role="tabpanel" aria-labelledby="t-comp" tabindex="0" hidden></div>
       <div class="panel" id="p-light" role="tabpanel" aria-labelledby="t-light" tabindex="0" hidden></div>
       <div class="panel" id="p-focus" role="tabpanel" aria-labelledby="t-focus" tabindex="0" hidden></div>
@@ -145,16 +162,18 @@
       <div class="panel" id="p-edits" role="tabpanel" aria-labelledby="t-edits" tabindex="0" hidden></div>
       <div class="panel" id="p-learn" role="tabpanel" aria-labelledby="t-learn" tabindex="0" hidden></div>
       <div class="panel" id="p-progress" role="tabpanel" aria-labelledby="t-progress" tabindex="0" hidden></div>
+      <div class="panel" id="p-judge" role="tabpanel" aria-labelledby="t-judge" tabindex="0" hidden></div>
+      <div class="panel" id="p-ai" role="tabpanel" aria-labelledby="t-ai" tabindex="0" hidden></div>
       <div class="panel" id="p-tech" role="tabpanel" aria-labelledby="t-tech" tabindex="0" hidden></div>
     </div>
   </section>
 </main>
 
-<footer class="foot wrap"><p>Made by <a href="https://github.com/devadd2105-max">Devadarshan</a>. Open source on <a href="https://github.com/devadd2105-max/focal">GitHub</a>. <a href="how-it-works.html">How Focal works</a>. Your photos are analysed in your browser and never uploaded.</p></footer>
+<footer class="foot wrap"><p>Made by <a href="https://github.com/devadd2105-max">Devadarshan</a>. Open source on <a href="https://github.com/devadd2105-max/focal">GitHub</a>. <a href="how-it-works.html">How Focal works</a>. Photos are analysed in your browser. One is sent to Google only if you press “Send to Gemini”.</p></footer>
 <dialog id="help" class="help" aria-labelledby="help-h">
   <h2 id="help-h">Keyboard shortcuts</h2>
   <div class="help-grid">
-    <div><h3>On the photo</h3><dl><dt>G</dt><dd>Cycle the grid</dd><dt>O</dt><dd>Subject</dd><dt>H</dt><dd>Horizon</dd><dt>N</dt><dd>Lines</dd><dt>F</dt><dd>Focus edges</dd><dt>J</dt><dd>Clipping</dd><dt>E</dt><dd>Empty space</dd><dt>P</dt><dd>Sharpness map</dd><dt>D</dt><dd>Dust spots</dd><dt>L</dt><dd>Lights out</dd></dl></div>
+    <div><h3>On the photo</h3><dl><dt>G</dt><dd>Cycle the grid</dd><dt>R</dt><dd>Faces and objects</dd><dt>O</dt><dd>Subject</dd><dt>H</dt><dd>Horizon</dd><dt>N</dt><dd>Lines</dd><dt>F</dt><dd>Focus edges</dd><dt>J</dt><dd>Clipping</dd><dt>E</dt><dd>Empty space</dd><dt>P</dt><dd>Sharpness map</dd><dt>D</dt><dd>Dust spots</dd><dt>L</dt><dd>Lights out</dd></dl></div>
     <div><h3>Edits and tabs</h3><dl><dt>S</dt><dd>Straighten</dd><dt>B</dt><dd>Before / after</dd><dt>Z</dt><dd>Back to original</dd><dt>1 to 9, 0</dt><dd>Jump to a tab</dd><dt>← →</dt><dd>Move between tabs</dd><dt>?</dt><dd>This panel</dd></dl></div>
     <div><h3>Cull a shoot</h3><dl><dt>← → ↑ ↓</dt><dd>Move between photos</dd><dt>K</dt><dd>Keep</dd><dt>X</dt><dd>Reject</dd><dt>U</dt><dd>Clear your choice</dd><dt>C</dt><dd>Tick to compare</dd><dt>B</dt><dd>Compare a burst</dd><dt>Enter</dt><dd>Open in coach</dd></dl></div>
   </div>

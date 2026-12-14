@@ -1,8 +1,11 @@
 // Focal: wires the page to the analysis engine. Everything runs in the browser; nothing is uploaded.
 import { analyze } from './analyze.js';
+import { look } from './vision.js';
+import { critique, buildPrompt, DEFAULT_MODEL, KEY_STORE } from './gemini.js';
+import { verdictText, judgeView, playbookFor } from './knowledge.js';
 import { evaluate, GROUP_LABEL } from './checks.js';
 import { playbookHtml, eyeCard, workingCard, histogramCard } from './guide.js';
-import { parseExif, formatShutter } from './exif.js';
+import { parseExif, formatShutter, formatDate, shootingMode } from './exif.js';
 import { GOALS, GOAL_BY_ID, parseIntent, suggestGoal } from './intent.js';
 import { describeSettings, settingsFromForm, SETTINGS_IDS } from './settings.js';
 import { suggestCrops, straightenSize, cropForRatio, RATIOS } from './crops.js';
@@ -10,7 +13,7 @@ import { dustSpots, whiteBalance, applyGains, simulateCB, cbSeparation, CB, embe
 import * as hist from './history.js';
 import { EDITS, applyEdit, suggestEdits } from './edits.js';
 import { vignette, fringing, distortionHint } from './lens.js';
-import { hasFaceDetector, detectFaces, portraitChecks, faceCrop, eyeDetail } from './faces.js';
+import { faceCrop } from './faces.js';
 import { DRILLS, dailyDrill, gradeDrill } from './drills.js';
 import { CHECKLISTS } from './checklists.js';
 import { lessonFor } from './lessons.js';
@@ -89,7 +92,8 @@ export async function openBitmap(file) {
     return { bmp: await decode(blob), exifBuf: jpg.buffer.slice(jpg.byteOffset, jpg.byteOffset + Math.min(jpg.length, 262144)), via: 'the preview built into the RAW file' };
   }
   const head = new Uint8Array(await file.slice(0, 16).arrayBuffer()), heic = isHeic(file.name, file.type, head);
-  try { return { bmp: await decode(file), exifBuf: /jpe?g/i.test(file.type + file.name) ? await file.slice(0, 262144).arrayBuffer() : null, via: heic ? 'HEIC' : '' }; }
+  // HEIC, PNG and WebP can keep their details near the end of the file, so read more of those.
+  try { return { bmp: await decode(file), exifBuf: await file.slice(0, /jpe?g/i.test(file.type + file.name) ? 262144 : 8 * 1024 * 1024).arrayBuffer(), via: heic ? 'HEIC' : '' }; }
   catch (e) {
     if (heic) throw new Error('This browser cannot open HEIC photos. Safari on iPhone, iPad and Mac can. On Android, set the camera to JPEG or share the photo as a JPEG.');
     throw e;
@@ -108,7 +112,7 @@ async function loadFile(file) {
     const settings = exifBuf ? safe(() => parseExif(exifBuf)) : null;
     await start(canvasFrom(bmp, KEEP_SIDE), settings, file.name);
     if (via && via !== 'HEIC') toast(`Opened from ${via}. Results come from that preview, not the raw sensor data.`);
-    else if (via === 'HEIC') toast('HEIC photos open here, but their camera settings are not read. Type them in the Camera settings tab for that advice.');
+    else if (via === 'HEIC' && !settings) toast('No camera details were found in this HEIC photo. Type the settings in the Camera tab for that advice.');
   } catch (e) {
     console.error(e); busy(false); $('empty').hidden = !!S.m;
     const msg = /^(This|Focal)/.test(e.message) ? e.message : 'Focal could not open that file. Export it as a JPEG or PNG and try again.'; notice(msg); toast(msg);
@@ -118,6 +122,7 @@ const safe = (fn) => { try { return fn(); } catch { return null; } };
 
 async function start(canvas, settings, name) {
   const token = S.token;
+  S.vision = null; S.ai = null;
   if (S.orig) URL.revokeObjectURL(S.orig.url); if (S.cur && S.cur !== S.orig) URL.revokeObjectURL(S.cur.url);
   const url = await toUrl(canvas);
   S.orig = { canvas, url, settings, name }; S.cur = S.orig;
@@ -132,13 +137,20 @@ async function analyseCurrent(token, fresh) {
   const photo = $('photo');
   photo.src = S.cur.url; await photo.decode().catch(() => {});
   if (token !== S.token) return;
-  S.m = analyze(rgbaOf(S.cur.canvas));
-  S.assets = {};
-  if (fresh) for (const k of ['subject', 'lines', 'horizon', 'focus', 'zebra', 'space', 'heat', 'dust']) S.ov[k] = false;
+  const pixels = rgbaOf(S.cur.canvas), canvas = S.cur.canvas;
+  // Show the pixel report at once, then deepen it when the on-device models have looked at the picture.
+  S.m = analyze(pixels);
+  S.assets = {}; S.looking = true;
+  if (fresh) for (const k of ['seen', 'subject', 'lines', 'horizon', 'focus', 'zebra', 'space', 'heat', 'dust']) S.ov[k] = false;
   busy(false); $('result').hidden = false; enterWorkspace();
   refresh(!!fresh);
-  if (fresh) { try { hist.record(localStorage, S.orig.name, S.ev); } catch { /* storage blocked */ } renderProgress(); }
   if (fresh) $('result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  const vision = await look(canvas);
+  if (token !== S.token) return;
+  S.looking = false; S.vision = vision;
+  if (vision) { S.m = analyze(pixels, { vision }); S.assets = {}; }
+  refresh();
+  if (fresh) { try { hist.record(localStorage, S.orig.name, S.ev); } catch { /* storage blocked */ } renderProgress(); }
 }
 
 /* ---------------------------------------------------------- render */
@@ -146,7 +158,7 @@ function refresh(first) {
   const goals = currentGoals().goals;
   S.ev = evaluate(S.m, { goals, settings: S.settings });
   S.crops = suggestCrops(S.m); S.sugg = suggestGoal(S.m);
-  renderScore(); renderFirst(); renderPanels(); renderLcd(); syncTools();
+  renderScore(); renderSeen(); renderDetails(); renderFirst(); renderPanels(); renderLcd(); syncTools();
   drawHist($('hist'), S.m.light); redraw();
   if (first) selectTab('overview', false);
 }
@@ -167,7 +179,7 @@ function renderScore() {
   requestAnimationFrame(() => document.querySelectorAll('#bars .fill').forEach((f) => { f.style.width = f.style.width; }));
 }
 
-const OV_FOR = { zebra: 'zebra', focus: 'focus', horizon: 'horizon', lines: 'lines', subject: 'subject', space: 'space', grid: 'grid' };
+const OV_FOR = { zebra: 'zebra', focus: 'focus', horizon: 'horizon', lines: 'lines', subject: 'subject', space: 'space', grid: 'grid', seen: 'seen' };
 const ICON_PATHS = {
   comp: '<rect x="2.5" y="2.5" width="11" height="11" rx="1"/><path d="M6.2 2.5v11M9.8 2.5v11M2.5 6.2h11M2.5 9.8h11"/>',
   light: '<circle cx="8" cy="8" r="2.6"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
@@ -204,6 +216,7 @@ function meterSvg(ev) {
 
 function renderPanels() {
   const r = S.ev, m = S.m, F = r.findings, notSet = (f) => !SETTINGS_IDS.includes(f.id), group = (g) => F.filter((f) => f.group === g && notSet(f));
+  const PEOPLE = ['eyesClosed', 'eyeFocus', 'groupSharp', 'faceClip', 'faceLight', 'catchlight', 'faceCut', 'headroom', 'eyeLine', 'lookRoom', 'jointCut'];
   const p = currentGoals();
   // overview
   const goalBits = r.goalMatch != null ? `<div class="setcard"><h4>Your goal</h4><p class="srcnote">Matched: ${p.matched.map((x) => esc(x.label)).join(', ')}.</p>${r.expected.length ? `<p class="srcnote">Techniques this goal usually uses:</p><ul class="chip-list">${r.expected.map((e) => `<li>${e.used ? '✓ ' : ''}${esc(e.label)}${e.used ? '' : ' (not found)'}</li>`).join('')}</ul>` : ''}${r.tips.length ? `<ul class="tips" style="margin-top:10px">${r.tips.map((t) => `<li>${esc(t.text)}</li>`).join('')}</ul>` : ''}</div>` : '';
@@ -219,11 +232,52 @@ function renderPanels() {
   // settings
   renderSettings(F.filter((f) => SETTINGS_IDS.includes(f.id)));
   // crops
-  renderCrops(); renderEdits(); renderLearn(); loadFaces();
+  renderCrops(); renderEdits(); renderLearn(); renderSubject(F.filter((f) => PEOPLE.includes(f.id))); renderJudge(); if (!S.ai?.busy) renderAi();
   // techniques
   const groups = {}; for (const t of r.techniques) (groups[t.group] ||= []).push(t);
   $('p-tech').innerHTML = `${eyeCard()}<p>${r.techniques.filter((t) => t.used).length} of ${r.techniques.length} techniques found. Estimates are marked.</p>` + Object.entries(groups).map(([g, ts]) => `<div class="tgroup"><h3>${esc(g)}</h3>${ts.map((t) => `<details class="tech ${t.used ? 'used' : ''}"><summary><span class="mk" aria-hidden="true">${t.used ? '✓' : ''}</span><span>${esc(t.label)}<span class="visually-hidden">${t.used ? ' (found)' : ' (not found)'}</span></span><span class="tag ${t.confidence === 'estimated' ? 'est' : ''}">${t.confidence === 'estimated' ? 'estimate' : 'measured'}</span></summary><div class="body"><span>${esc(t.detail)}</span><span><b>How:</b> ${esc(t.how)}</span></div></details>`).join('')}</div>`).join('');
 }
+
+/* ------------------------------------------------ Gemini second opinion */
+const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+const store = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* storage blocked */ } };
+function aiAnswer() {
+  const a = S.ai; if (!a) return '';
+  if (a.busy) return '<p class="srcnote looking"><span class="spin" aria-hidden="true"></span>Gemini is looking at your photo…</p>';
+  if (a.error) return `<p class="srcnote warn" role="alert">${esc(a.error)}</p>`;
+  const r = a.reply, li = (items) => `<ul class="plain">${items.join('')}</ul>`;
+  return `<div class="setcard ai-reply"><h4>Gemini’s opinion</h4><p>${esc(r.summary)}</p>${r.story ? `<p class="srcnote"><b>Story:</b> ${esc(r.story)}</p>` : ''}
+    ${r.strengths.length ? `<p class="srcnote"><b>Working well</b></p>${li(r.strengths.map((x) => `<li>${esc(x)}</li>`))}` : ''}
+    ${r.improvements.length ? `<p class="srcnote"><b>To improve</b></p>${li(r.improvements.map((x) => `<li><b>${esc(x.issue)}</b> ${esc(x.how)}</li>`))}` : ''}
+    ${r.nextShot ? `<p class="srcnote"><b>Next shot:</b> ${esc(r.nextShot)}</p>` : ''}${r.edit ? `<p class="srcnote"><b>Edit:</b> ${esc(r.edit)}</p>` : ''}
+    <p class="srcnote">Written by an AI model. It can be wrong.</p></div>`;
+}
+function renderAi() {
+  const saved = stored(KEY_STORE), key = S.aiKey ?? saved;
+  $('p-ai').innerHTML = `<div class="setcard"><h4>Ask Gemini</h4><p class="srcnote">A second opinion on what rules cannot judge: expression, story, timing and originality.</p>
+    <p class="srcnote warn">Pressing the button sends this photo to Google, along with your goal and Focal’s scores. On a free key, Google may use it to improve its products and people may review it. Google requires API users to be 18 or over.</p>
+    <form id="aiform" class="aiform" autocomplete="off">
+      <label>Your Gemini API key<input name="key" type="password" spellcheck="false" autocomplete="off" value="${esc(key)}" placeholder="Paste it here, nowhere else"></label>
+      <label>Model<input name="model" spellcheck="false" value="${esc(S.aiModel || DEFAULT_MODEL)}"></label>
+      <label class="check"><input type="checkbox" name="remember" ${saved ? 'checked' : ''}> Remember the key in this browser (do not tick on a shared computer)</label>
+      <div class="row"><button class="btn" type="submit" ${S.ai?.busy ? 'disabled' : ''}>Send to Gemini</button><button class="btn ghost" type="button" id="aiforget">Forget key</button></div>
+    </form><p class="srcnote">Get a key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.</p></div>${aiAnswer()}`;
+}
+async function askGemini(form) {
+  const f = new FormData(form), key = String(f.get('key') || '').trim(), model = String(f.get('model') || '').trim() || DEFAULT_MODEL;
+  S.aiKey = key; S.aiModel = model; store(KEY_STORE, f.get('remember') ? key : '');
+  const token = S.token, ask = (S.ai = { busy: true }); renderAi();
+  try {
+    const jpegBase64 = canvasFrom(S.cur.canvas, 1280).toDataURL('image/jpeg', 0.85).split(',')[1];
+    const prompt = buildPrompt({ goals: currentGoals().goals.map((g) => g.label), intent: S.text, scene: S.m.scene.detected ? S.m.scene : null, scores: S.ev.scores, findings: S.ev.findings, rating: S.vision?.rating });
+    const reply = await critique({ key, model, jpegBase64, prompt });
+    if (token !== S.token || S.ai !== ask) return;
+    S.ai = { reply };
+  } catch (e) { if (token !== S.token || S.ai !== ask) return; S.ai = { error: e.message }; }
+  renderAi();
+}
+document.addEventListener('submit', (e) => { if (e.target.id === 'aiform') { e.preventDefault(); askGemini(e.target); } });
+document.addEventListener('click', (e) => { if (e.target.id === 'aiforget') { store(KEY_STORE, ''); S.aiKey = ''; renderAi(); toast('Key removed from this browser.'); } });
 
 /* settings form */
 const fmt = (v) => (v == null ? '' : String(v));
@@ -290,6 +344,7 @@ function el_pv(on, btn) { document.querySelectorAll('[data-preview]').forEach((b
 /* --------------------------------------------------------- edits */
 async function editTo(canvas) {
   const token = ++S.token, old = S.cur; S.ov.crop = null; S.ratio = null; S.cmp = true;
+  S.ai = null;
   const url = await toUrl(canvas); if (old !== S.orig) URL.revokeObjectURL(old.url);
   S.cur = { canvas, url }; await analyseCurrent(token, false);
 }
@@ -301,7 +356,7 @@ function straighten(deg) {
   const src = S.cur.canvas, { w, h } = straightenSize(src.width, src.height, deg), W = Math.max(1, Math.floor(w)), H = Math.max(1, Math.floor(h)), c = document.createElement('canvas');
   c.width = W; c.height = H; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.translate(W / 2, H / 2); g.rotate(deg * Math.PI / 180); g.drawImage(src, -src.width / 2, -src.height / 2); editTo(c);
 }
-function restore() { S.cmp = false; S.ratio = null; const token = ++S.token; if (S.cur !== S.orig) URL.revokeObjectURL(S.cur.url); S.cur = S.orig; S.ov.crop = null; analyseCurrent(token, false); }
+function restore() { S.cmp = false; S.ratio = null; const token = ++S.token; S.ai = null; if (S.cur !== S.orig) URL.revokeObjectURL(S.cur.url); S.cur = S.orig; S.ov.crop = null; analyseCurrent(token, false); }
 function save() {
   S.cur.canvas.toBlob((b) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `focal-${(S.orig.name || 'photo').replace(/\.[^.]+$/, '')}.jpg`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }, 'image/jpeg', 0.93);
 }
@@ -431,19 +486,57 @@ function lensCard() {
   ].join('');
   return `<div class="setcard"><h4>Lens check</h4><p class="srcnote">Read from the pixels and the focal length. Dark skies and coloured objects can imitate these, so treat them as hints.</p><ul class="lens-list">${rows}</ul></div>`;
 }
-async function loadFaces() {
-  const tok = S.token, host = () => $('facecard');
-  if (!host()) return;
-  if (!hasFaceDetector()) { host().innerHTML = '<div class="setcard"><h4>Faces</h4><p class="srcnote">Face checks (headroom, eye line, face-aware crops) need a browser with the Face Detection API, which is only in some Chromium builds. It is not available in this browser, so nothing was checked. Nothing is sent anywhere either way.</p></div>'; return; }
-  S.assets.faces ??= await detectFaces(S.cur.canvas, S.cur.canvas.width, S.cur.canvas.height);
-  if (tok !== S.token || !host()) return;
-  const faces = S.assets.faces;
-  if (!faces || !faces.length) { host().innerHTML = '<div class="setcard"><h4>Faces</h4><p class="srcnote">No faces found in this photo.</p></div>'; return; }
-  const checks = portraitChecks(faces, S.cur.canvas.width, S.cur.canvas.height).map((c) => ({ ...c, confidence: 'estimated', severity: 0.5, group: 'comp' }));
-  const main = [...faces].sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0], ed = eyeDetail(rgbaOf(S.cur.canvas), main);
-  if (ed.maybeClosed) checks.push({ id: 'blink', state: 'issue', confidence: 'estimated', severity: 0.4, group: 'comp', title: 'Eyes may be closed', measure: 'experimental', summary: 'The area around both eyes looks flat, which can mean a blink. This is a rough guess from pixels, so check the eyes yourself.' });
-  host().innerHTML = `<h3>${faces.length} face${faces.length === 1 ? '' : 's'} found</h3>${checks.map(card).join('')}<div class="setcard"><h4>Face-aware crop</h4><p class="srcnote">Puts the eyes on the top third line and keeps the face whole.</p><div class="chips">${[['Portrait 4:5', 0.8], ['Square', 1], ['Story 9:16', 9 / 16], ['3:2', 1.5]].map(([l, r]) => `<button type="button" class="chip" data-facecrop="${r}">${l}</button>`).join('')}</div><div id="faceout"></div></div>`;
+const faceBoxes = () => (S.vision?.faces || []).map((f) => ({ box: { x: f.x, y: f.y, w: f.w, h: f.h }, eyes: f.eyes.map((e) => ({ x: e.x, y: e.y })) }));
+function loadFaces() {
+  const host = $('facecard'); if (!host) return;
+  const faces = faceBoxes();
+  if (!faces.length) { host.innerHTML = ''; S.assets.faces = null; return; }
+  S.assets.faces = faces;
+  host.innerHTML = `<div class="setcard"><h4>Face-aware crop</h4><p class="srcnote">Puts the eyes on the top third line and keeps the largest face whole.</p><div class="chips">${[['Portrait 4:5', 0.8], ['Square', 1], ['Story 9:16', 9 / 16], ['3:2', 1.5]].map(([l, r]) => `<button type="button" class="chip" data-facecrop="${r}">${l}</button>`).join('')}</div><div id="faceout"></div></div>`;
 }
+
+/* what was recognised, and a plain-words verdict */
+function renderSeen() {
+  const sc = S.m.scene, el = $('seen');
+  const status = S.looking ? '<p class="srcnote looking"><span class="spin" aria-hidden="true"></span>Looking for faces and objects. The first photo downloads about 25 MB of models.</p>'
+    : !sc.detected ? '<p class="srcnote">Face and object detection could not run in this browser, so this report is from the pixels only.</p>' : '';
+  const chips = sc.detected ? (sc.list.length ? sc.list : ['nothing it can name']).map((t) => `<span class="tag">${esc(t)}</span>`).join('') : '';
+  el.innerHTML = `<p class="verdict-text">${esc(verdictText(S.ev, S.m))}</p>${sc.detected ? `<div class="seen-row"><b>${esc(sc.label)}</b>${chips}<button type="button" class="btn ghost small" data-show="seen">Show on photo</button></div>` : ''}${ratingLine()}${status}`;
+}
+/* the neural network's taste rating, kept apart from the score because it cannot say why */
+function ratingLine() {
+  const r = S.vision?.rating; if (!r) return '';
+  return `<p class="rating"><b>${r.mean.toFixed(1)} / 10</b> from a neural network trained on photo-contest ratings: <b>${r.band}</b>. Most photos land between 4 and 6.5. It is a second opinion on appeal and is not part of the score above.</p>`;
+}
+
+/* photo details from the file itself */
+function renderDetails() {
+  const s = S.settings, el = $('details');
+  if (S.settingsSource !== 'exif' || !s) { el.innerHTML = '<h2>Photo details</h2><p class="none">This file carries no camera data. Screenshots, and pictures sent through chat apps, usually have it removed. Open the original from your camera or gallery.</p>'; return; }
+  const mode = shootingMode(s), when = formatDate(s.date, s.offset);
+  const rows = [['Taken with', s.camera], ['Device type', s.device], ['Taken on', when], ['Shooting mode', mode], ['Lens', s.lens],
+    ['Aperture', s.aperture ? `f/${+s.aperture.toFixed(1)}` : null], ['Shutter', s.shutter ? formatShutter(s.shutter) : null], ['ISO', s.iso],
+    ['Focal length', s.focal ? `${+s.focal.toFixed(1)} mm${s.focal35 && Math.round(s.focal35) !== Math.round(s.focal) ? ` (${Math.round(s.focal35)} mm equivalent)` : ''}` : null],
+    ['Exposure comp.', s.ev != null ? `${s.ev > 0 ? '+' : ''}${+s.ev.toFixed(1)} EV` : null], ['Metering', s.metering], ['White balance', s.wb], ['Flash', s.flash == null ? null : s.flash ? 'fired' : 'did not fire'], ['Software', s.software]].filter(([, v]) => v != null && v !== '');
+  const note = !mode ? 'The file does not record the shooting mode.' : s.device === 'phone' && mode === 'Automatic' ? 'Phones do not always record Pro mode, so treat the mode as the file reports it.' : '';
+  el.innerHTML = `<h2>Photo details</h2><dl class="details">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>${note ? `<p class="none">${note}</p>` : ''}${s.location ? '<p class="warn-note">This file also holds a GPS location. Focal does not read it, but sharing the original file shares it. Copies saved from Focal leave it out.</p>' : ''}`;
+}
+
+function renderSubject(people) {
+  const kind = S.m.scene.kind, p = playbookFor(kind);
+  $('p-subject').innerHTML = `${cards(people) || (S.m.scene.faces ? '' : '<p>No faces to check. The advice below fits what Focal thinks this is.</p>')}<div id="facecard"></div>
+    <div class="setcard"><h4>${esc(p.title)}</h4><dl class="details">${p.settings.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl><p class="srcnote"><b>Light:</b> ${esc(p.light)}</p><p class="srcnote"><b>Framing:</b> ${esc(p.frame)}</p>
+    <p class="srcnote"><b>Common mistakes</b></p><ul class="plain">${p.mistakes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p class="srcnote"><b>Try on your next shot</b></p><ul class="plain">${p.tries.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+  loadFaces();
+}
+
+function renderJudge() {
+  const rows = judgeView(S.ev, S.m), est = rows.filter((x) => x.rating !== 'yours'), own = rows.filter((x) => x.rating === 'yours');
+  $('p-judge').innerHTML = `${ratingLine()}<p>Competition judges weigh twelve elements. Focal can estimate some from the picture. The rest need your eye.</p>
+    <div class="setcard"><h4>Estimated from the picture</h4>${est.map((x) => `<div class="judge"><b>${x.name}</b><span class="tag ${x.rating}">${x.rating} · ${x.value}</span><p class="srcnote">${esc(x.note)}</p></div>`).join('')}</div>
+    <div class="setcard"><h4>Ask yourself</h4>${own.map((x) => `<div class="judge"><b>${x.name}</b><p class="srcnote">${esc(x.question)}</p></div>`).join('')}</div>`;
+}
+
 document.addEventListener('click', (e) => {
   const fc = e.target.closest('[data-facecrop]'), ap = e.target.closest('[data-applyface]');
   if (fc && S.assets.faces?.length) {
@@ -536,6 +629,7 @@ function syncTools() {
   sv.hidden = S.cur === S.orig;
   document.querySelectorAll('[data-ov="horizon"]').forEach((b) => (b.disabled = !S.m.lines.horizon));
   document.querySelector('[data-ov="subject"]').disabled = !S.m.subject;
+  document.querySelector('[data-ov="seen"]').disabled = !(S.vision && (S.vision.faces.length || S.vision.objects.length));
   syncCompare();
 }
 $('gridsel').addEventListener('change', (e) => { S.ov.grid = e.target.value; redraw(); });
@@ -564,7 +658,7 @@ document.addEventListener('keydown', (e) => {
   if (k === 'b') { if (S.cur !== S.orig) { S.cmp = !S.cmp; syncCompare(); } return; }
   if (k === 's') { if (!$('straighten').hidden) $('straighten').click(); return; }
   if (k === 'z') { if (S.cur !== S.orig) restore(); return; }
-  const map = { j: 'zebra', o: 'subject', h: 'horizon', f: 'focus', e: 'space', n: 'lines', p: 'heat', d: 'dust' };
+  const map = { j: 'zebra', o: 'subject', h: 'horizon', f: 'focus', e: 'space', n: 'lines', p: 'heat', d: 'dust', r: 'seen' };
   if (k === 'g') { const o = ['off', 'thirds', 'golden', 'diagonal']; const opts = [...$('gridsel').options].map((x) => x.value); const i = opts.indexOf(S.ov.grid); S.ov.grid = opts[(i + 1) % opts.length]; }
   else if (k === 'l') { document.body.classList.toggle('lights-out'); return; }
   else if (map[k]) { const b = document.querySelector(`[data-ov="${map[k]}"]`); if (b && b.disabled) return; S.ov[map[k]] = !S.ov[map[k]]; }
@@ -578,6 +672,7 @@ function redraw() {
   if (S.ov.focus && !S.assets.focus) S.assets.focus = focusCanvas(S.m);
   if (S.ov.heat && !S.assets.heat) S.assets.heat = heatCanvas(S.m);
   ensureDust();
+  S.assets.vision = S.vision;
   draw(cv, S.m, S.ev, S.ov, S.assets);
 }
 function downWork() { const c = canvasFrom(S.cur.canvas, 360), d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height); return { w: c.width, h: c.height, data: d.data }; }
@@ -591,7 +686,7 @@ function renderLcd() {
 }
 
 /* ------------------------------------------------------------ tabs */
-const TABS = ['overview', 'comp', 'light', 'focus', 'set', 'crops', 'edits', 'learn', 'progress', 'tech'];
+const TABS = ['overview', 'subject', 'comp', 'light', 'focus', 'set', 'crops', 'edits', 'learn', 'progress', 'judge', 'ai', 'tech'];
 function selectTab(id, focus = true) {
   for (const t of TABS) { const sel = t === id, b = $('t-' + t); b.setAttribute('aria-selected', sel); b.tabIndex = sel ? 0 : -1; $('p-' + t).hidden = !sel; }
   if (focus) $('t-' + id).focus();
@@ -614,8 +709,15 @@ function takeFiles(list) {
 let multi;
 async function openMulti(files) {
   multi ||= (await import('./multi.js')).initMulti({ openBitmap, canvasFrom, rgbaOf, currentGoals: () => currentGoals().goals, openSingle: (f) => { multi.hide(); loadFile(f); }, toast, esc, looksOpenable });
-  multi.show(files);
+  $('multi').dataset.view = 'multi'; multi.show(files);
 }
+let habits;
+async function openHabits() {
+  habits ||= (await import('./habits.js')).initHabits({ root: $('multi'), esc, toast, pickFiles: () => $('habit-file').click(), pickFolder: () => $('habit-folder').click() });
+  return habits;
+}
+$('open-habits').addEventListener('click', async () => (await openHabits()).open());
+for (const id of ['habit-file', 'habit-folder']) $(id).addEventListener('change', async (e) => { const f = [...e.target.files].filter(looksOpenable); e.target.value = ''; (await openHabits()).add(f); });
 $('file').addEventListener('change', (e) => { takeFiles(e.target.files); e.target.value = ''; });
 $('open-series').addEventListener('click', () => $('series-file').click());
 $('open-compare').addEventListener('click', () => $('compare-file').click());

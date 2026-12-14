@@ -22,5 +22,15 @@ export const LESSONS = {
   blends: { text: 'If the subject has nearly the same brightness and colour as its background, it disappears. Separate them with light, a different background, or a wide aperture.' },
   saturation: { text: 'Very strong colour looks harsh and loses subtle tones. Pull the saturation or vibrance down slightly, or find calmer light.' },
   shake: { text: 'As a rule, the shutter should be faster than one over the focal length (1/50 s for a 50 mm lens). Image stabilisation helps, but fast-moving subjects still need a fast shutter.' },
+  eyesClosed: { text: 'A blink lasts a fraction of a second, so it is easy to miss on the camera screen. Shoot several frames of anyone you care about, and zoom in on the eyes before you move on.' },
+  eyeFocus: { text: 'Depth of field at close range can be a few centimetres. If focus lands on the nose or ear, the eyes go soft. Use eye detection, or one focus point placed on the nearer eye.' },
+  groupSharp: { text: 'Only one distance is truly in focus. Depth of field grows as you stop down or step back, so groups usually want f/4 to f/8 and everyone at a similar distance.' },
+  faceLight: { text: 'Cameras average the whole frame. With a bright background, that leaves the face dark. Exposure compensation, spot metering, fill light or turning the person all fix it.' },
+  faceClip: { text: 'Once skin is pure white there is no texture left to bring back. Expose for the brightest part of the face, or move into softer light.' },
+  catchlight: { text: 'A catchlight is the reflection of a light source in the eye. Facing someone towards a window or open sky usually creates one.' },
+  faceCut: { text: 'The frame edge is a strong line. When it crosses a face the viewer reads an accident. Check all four edges before pressing.' },
+  eyeLine: { text: 'In most portraits the eyes sit about a third of the way down. It leaves a natural amount of space above the head.' },
+  lookRoom: { text: 'Viewers follow where a face points. Space in that direction gives the gaze somewhere to go.' },
+  jointCut: { text: 'Crop through the middle of an upper arm, forearm, thigh or shin, not through the elbow, wrist, knee or ankle.' },
 };
 export const lessonFor = (id) => LESSONS[id] || null;

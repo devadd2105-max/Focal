@@ -135,7 +135,7 @@ export function rankSeries(items, { dupDistance = 9 } = {}) {
   }
   list.forEach((it, i) => {
     it.rank = i + 1;
-    it.verdict = it.dupOf != null ? 'Near-duplicate' : it.flags.includes('Soft or blurry') || it.flags.includes('Badly exposed') || it.quality < 45 ? 'Probably reject' : 'Keep';
+    it.verdict = it.dupOf != null ? 'Near-duplicate' : it.flags.includes('Soft or blurry') || it.flags.includes('Badly exposed') || it.flags.includes('Eyes may be closed') || it.quality < 45 ? 'Probably reject' : 'Keep';
   });
   const best = list.find((it) => it.verdict === 'Keep') || list[0] || null;
   if (best) best.verdict = 'Best of the set';
