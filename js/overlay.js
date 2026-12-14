@@ -124,15 +124,27 @@ export function draw(canvas, m, ev, state, assets) {
 }
 
 /** Histogram with shaded clipping zones. */
-export function drawHist(canvas, L) {
+/* red, green and blue spread of the picture, from a small copy of it */
+function channelBins(source) {
+  const c = document.createElement('canvas'); c.width = 160; c.height = Math.max(1, Math.round(160 * source.height / source.width));
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(source, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height).data, bins = [new Float32Array(64), new Float32Array(64), new Float32Array(64)];
+  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) bins[k][d[i + k] >> 2] += 4 / d.length;
+  return bins;
+}
+export function drawHist(canvas, L, source) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2), W = canvas.clientWidth || 240, H = canvas.clientHeight || 72;
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const bins = L.hist, max = Math.max(...bins.map((v) => Math.sqrt(v))) || 1, bw = W / bins.length;
-  g.fillStyle = 'rgba(255,107,125,.16)'; g.fillRect(W - bw * 2, 0, bw * 2, H); g.fillStyle = 'rgba(122,162,255,.18)'; g.fillRect(0, 0, bw * 2, H);
-  g.fillStyle = '#d8dde4';
-  bins.forEach((v, i) => { const h = (Math.sqrt(v) / max) * (H - 4); g.fillRect(i * bw, H - h, Math.max(1, bw - 0.6), h); });
-  const mid = ((Math.pow(0.18, 1 / 2.2)) * 255) / 255; g.strokeStyle = 'rgba(79,155,255,.9)'; g.lineWidth = 1.2; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(W * mid, 0); g.lineTo(W * mid, H); g.stroke(); g.setLineDash([]);
+  const bins = L.hist, max = Math.max(...bins.map((v) => Math.sqrt(v))) || 1;
+  // one smooth curve through the square-rooted counts
+  const curve = (values, top) => { const pts = Array.from(values, (v, i) => [(i / (values.length - 1)) * W, H - (Math.min(1, Math.sqrt(v) / top)) * (H - 5)]); g.beginPath(); g.moveTo(0, pts[0][1]); for (let i = 1; i < pts.length; i++) { const [px, py] = pts[i - 1], [x, y] = pts[i]; g.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2); } g.lineTo(W, pts.at(-1)[1]); };
+  curve(bins, max); g.lineTo(W, H); g.lineTo(0, H); g.closePath();
+  const shade = g.createLinearGradient(0, 0, 0, H); shade.addColorStop(0, 'rgba(236,236,232,.7)'); shade.addColorStop(1, 'rgba(236,236,232,.12)'); g.fillStyle = shade; g.fill();
+  if (source) { g.lineWidth = 1; ['rgba(255,96,90,.85)', 'rgba(96,214,128,.8)', 'rgba(105,160,255,.85)'].forEach((colour, k) => { const b = channelBins(source)[k]; g.strokeStyle = colour; curve(b, Math.sqrt(Math.max(...b)) || 1); g.stroke(); }); }
+  // ticks for pure black and pure white, and a dashed line at middle grey
+  g.fillStyle = 'rgba(255,255,255,.45)'; g.fillRect(0, H - 6, 1, 6); g.fillRect(W - 1, H - 6, 1, 6);
+  const mid = Math.pow(0.18, 1 / 2.2); g.strokeStyle = 'rgba(226,168,75,.9)'; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(W * mid, 0); g.lineTo(W * mid, H); g.stroke(); g.setLineDash([]);
   if (L.clipHi > 0.01) { g.fillStyle = '#ff6b7d'; g.fillRect(W - 4, 0, 4, 4); }
   if (L.clipLo > 0.04) { g.fillStyle = '#b4c8ff'; g.fillRect(0, 0, 4, 4); }
 }

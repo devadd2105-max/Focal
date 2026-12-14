@@ -160,7 +160,7 @@ function refresh(first) {
   S.ev = evaluate(S.m, { goals, settings: S.settings });
   S.crops = suggestCrops(S.m); S.sugg = suggestGoal(S.m);
   renderScore(); renderSeen(); renderDetails(); renderFirst(); renderPanels(); renderLcd(); syncTools();
-  drawHist($('hist'), S.m.light); redraw();
+  drawHist($('hist'), S.m.light, S.cur.canvas); redraw();
   if (first) selectTab('overview', false);
 }
 
@@ -579,7 +579,7 @@ async function shareCard() {
   const img = S.cur.canvas, box = { x: 40, y: 40, w: W - 80, h: 860 }, k = Math.min(box.w / img.width, box.h / img.height), pw = img.width * k, ph = img.height * k, px = box.x + (box.w - pw) / 2, py = box.y + (box.h - ph) / 2;
   g.drawImage(img, px, py, pw, ph);
   const ov = $('overlay'); if (ov.width && ov.height) g.drawImage(ov, px, py, pw, ph);
-  const sc = S.ev.overall, cx = 150, cy = 1050, R = 78, col = band(sc).startsWith('var') ? ({ 'var(--good)': '#4f9bff', 'var(--warn)': '#ffb84a', 'var(--bad)': '#ff6b7d' })[band(sc)] : '#4f9bff';
+  const sc = S.ev.overall, cx = 150, cy = 1050, R = 78, col = band(sc).startsWith('var') ? ({ 'var(--good)': '#e2a84b', 'var(--warn)': '#ffb84a', 'var(--bad)': '#ff6b7d' })[band(sc)] : '#e2a84b';
   g.lineWidth = 14; g.strokeStyle = '#1b2233'; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.stroke();
   g.strokeStyle = col; g.lineCap = 'round'; g.beginPath(); g.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + (sc / 100) * Math.PI * 2); g.stroke();
   g.fillStyle = '#eef2fa'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '500 64px Lora, Georgia, serif'; g.fillText(String(sc), cx, cy + 2);
@@ -589,7 +589,7 @@ async function shareCard() {
   g.fillStyle = '#eef2fa'; g.font = '600 28px Inter, system-ui, sans-serif'; g.fillText('Fix first', 60, 1180);
   g.font = '400 27px Inter, system-ui, sans-serif'; g.fillStyle = '#c9d2e6';
   (S.ev.fixFirst.length ? S.ev.fixFirst.slice(0, 3).map((f) => f.title) : ['Nothing big stands out']).forEach((t, i) => g.fillText(`${i + 1}.  ${t.length > 52 ? t.slice(0, 50) + '…' : t}`, 60, 1225 + i * 38));
-  g.fillStyle = '#4f9bff'; g.font = '600 26px Lora, Georgia, serif'; g.textAlign = 'right'; g.fillText('Checked with Focal', W - 50, 1300);
+  g.fillStyle = '#e2a84b'; g.font = '600 26px Lora, Georgia, serif'; g.textAlign = 'right'; g.fillText('Checked with Focal', W - 50, 1300);
   g.fillStyle = '#7782a0'; g.font = '400 20px Inter, system-ui, sans-serif'; g.fillText('devadd2105-max.github.io/Focal', W - 50, 1328);
   c.toBlob(async (b) => {
     const file = new File([b], 'focal-result.png', { type: 'image/png' });

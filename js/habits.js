@@ -75,7 +75,7 @@ export function bell(values, points = 41) {
 
 let chartLib = null;
 const loadCharts = () => (chartLib ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = new URL('../vendor/chart.umd.min.js', import.meta.url).href; s.onload = () => ok(window.Chart); s.onerror = () => { chartLib = null; no(new Error('chart library')); }; document.head.append(s); }));
-const COLOURS = ['#4f9bff', '#ffb84a', '#ff6b7d', '#5fd3a6', '#b48cff', '#6fd6ff', '#f2e266', '#ff9d6b', '#9aa7c2', '#d96fd0'];
+const COLOURS = ['#e2a84b', '#4f9bff', '#ff6b7d', '#5fd3a6', '#b48cff', '#6fd6ff', '#f2e266', '#ff9d6b', '#9aa7c2', '#d96fd0'];
 
 export async function readDetails(file) {
   // The camera data sits near the start of the file. HEIC, PNG and WebP can keep it further in.
@@ -158,10 +158,10 @@ export function initHabits({ root, esc, toast, pickFiles, pickFolder }) {
       const dim = DIMS.find((d) => d.id === el.dataset.chart), others = { ...filters }; delete others[dim.id];
       const set = applyFilters(records, others), rows = tally(set, dim), curve = type === 'bell' ? bell(set.map(NUMERIC[dim.id])) : null;
       const labels = curve ? curve.map((p) => SHOW[dim.id](p.value)) : rows.map((r) => r.label);
-      const data = curve ? { data: curve.map((p) => p.height), borderColor: COLOURS[0], backgroundColor: '#4f9bff33', fill: true, pointRadius: 0, tension: 0.3 }
-        : type === 'pie' ? { data: rows.map((r) => r.n), backgroundColor: rows.map((r, i) => COLOURS[i % COLOURS.length]), borderColor: '#0b0f19' }
+      const data = curve ? { data: curve.map((p) => p.height), borderColor: COLOURS[0], backgroundColor: '#e2a84b33', fill: true, pointRadius: 0, tension: 0.3 }
+        : type === 'pie' ? { data: rows.map((r) => r.n), backgroundColor: rows.map((r, i) => COLOURS[i % COLOURS.length]), borderColor: '#151517' }
           : { data: rows.map((r) => r.n), borderColor: COLOURS[0], backgroundColor: COLOURS[0], pointRadius: 4, pointHitRadius: 12 };
-      const grid = { color: '#22293c' }, ticks = { color: '#9aa7c2', maxRotation: 60, autoSkip: true };
+      const grid = { color: '#ffffff14' }, ticks = { color: '#9aa7c2', maxRotation: 60, autoSkip: true };
       live.push(new Chart(el, { type: type === 'pie' ? 'pie' : 'line', data: { labels, datasets: [data] }, options: {
         maintainAspectRatio: false, animation: false,
         plugins: { legend: { display: type === 'pie', position: 'right', labels: { color: '#c7d0e4', boxWidth: 10 } }, tooltip: { enabled: !curve } },
