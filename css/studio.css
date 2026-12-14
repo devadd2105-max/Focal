@@ -152,3 +152,14 @@ body.lights-out .legend { opacity: 0; }
 /* The tour box is placed every frame, so easing it would only make it trail behind a scrolling page. */
 .tour-hole { transition: none; }
 @media (max-width: 360px) { .top-nav { gap: 6px; } .top-nav a { font-size: .74rem; } .navtools { gap: 3px; } .top-nav .navbtn { min-width: 26px; padding-inline: 5px; } }
+/* Shutterpath links */
+.splink { display: inline-block; margin-top: 8px; font-size: .82rem; font-weight: 600; color: var(--accent); text-decoration: none; }
+.splink:hover { text-decoration: underline; }
+.sp-card h2 { font-size: 1.05rem; margin: 0 0 6px; } .sp-card p { color: var(--mute); font-size: .86rem; margin: 0 0 12px; }
+/* Photo toolbar: the overlays stay on one scrolling row, with the actions on their own row under them. */
+body.has-photo .vbar { flex-direction: column; align-items: stretch; gap: 8px; }
+body.has-photo .vtools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+body.has-photo .vtools > * { flex: none; }
+body.has-photo .vact { justify-content: flex-end; flex-wrap: wrap; }
+body.has-photo #tosp { margin-right: auto; order: -1; }
+body.has-photo .viewer, body.has-photo .vbar, body.has-photo .vtools, body.has-photo .vact { min-width: 0; max-width: 100%; }

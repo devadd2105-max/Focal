@@ -1,4 +1,6 @@
 // Focal: wires the page to the analysis engine. Everything runs in the browser; nothing is uploaded.
+import * as bridge from './bridge.js';
+import { lessonIn, SHUTTERPATH } from './pathway.js';
 import { analyze } from './analyze.js';
 import { look } from './vision.js';
 import { critique, buildPrompt, DEFAULT_MODEL, KEY_STORE } from './gemini.js';
@@ -244,6 +246,7 @@ const ICON_PATHS = {
 const gicon = (g) => (ICON_PATHS[g] ? `<svg class="gi" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[g]}</svg>` : '');
 function showBtn(f) { return OV_FOR[f.overlay] ? `<button type="button" class="btn ghost small" data-show="${OV_FOR[f.overlay]}">Show on photo</button>` : ''; }
 
+const lessonLink = (f) => { const l = f.state === 'issue' && lessonIn(f.id); return l ? `<a class="splink" href="${l.href}">Shutterpath lesson: ${esc(l.name)} →</a>` : ''; };
 function focusList() {
   const areas = FOCUS_AREAS.filter((a) => S.focus.has(a.id)); if (!areas.length) return null;
   const groups = new Set(areas.flatMap((a) => a.groups)), settings = S.focus.has('settings');
@@ -251,7 +254,7 @@ function focusList() {
   return { areas, list: S.ev.findings.filter((f) => f.state === 'issue' && wanted(f)).sort(order).slice(0, 3) };
 }
 function renderFirst() {
-  const el = $('first'), focus = focusList(), items = (list) => `<ol>${list.map((f) => `<li><div><b>${esc(f.title)}</b><p>${esc(f.fix || f.summary)}</p></div>${showBtn(f)}</li>`).join('')}</ol>`;
+  const el = $('first'), focus = focusList(), items = (list) => `<ol>${list.map((f) => `<li><div><b>${esc(f.title)}</b><p>${esc(f.fix || f.summary)}</p>${lessonLink(f)}</div>${showBtn(f)}</li>`).join('')}</ol>`;
   const rest = S.ev.fixFirst.filter((f) => !focus?.list.some((x) => x.id === f.id));
   let html = '';
   if (focus) {
@@ -272,7 +275,7 @@ function card(f) {
   const more = f.why || f.fix ? `<details><summary>Why and what to do</summary>${f.why ? `<p>${esc(f.why)}</p>` : ''}${f.fix ? `<p><b>Try:</b> ${esc(f.fix)}</p>` : ''}</details>` : '';
   const L = lessonFor(f.id), learn = L ? `<details class="learn"><summary>Learn: what this means</summary>${L.fig || ''}<p>${esc(L.text)}</p></details>` : '';
   const act = showBtn(f) ? `<div class="act">${showBtn(f)}</div>` : '';
-  return `<article class="f ${cls}"><div class="f-head">${gicon(f.group)}<h4>${esc(f.title)}</h4>${f.measure ? `<span class="tag">${esc(f.measure)}</span>` : ''}${conf}${st}</div><p>${esc(f.summary)}</p>${note}${more}${learn}${act}</article>`;
+  return `<article class="f ${cls}"><div class="f-head">${gicon(f.group)}<h4>${esc(f.title)}</h4>${f.measure ? `<span class="tag">${esc(f.measure)}</span>` : ''}${conf}${st}</div><p>${esc(f.summary)}</p>${note}${more}${learn}${lessonLink(f)}${act}</article>`;
 }
 const order = (a, b) => ({ issue: 0, intent: 1, info: 2, good: 3 }[a.state] - { issue: 0, intent: 1, info: 2, good: 3 }[b.state]) || b.effective * b.weight - a.effective * a.weight;
 const cards = (fs) => fs.length ? fs.sort(order).map(card).join('') : '';
@@ -895,6 +898,18 @@ async function saveToLibrary() {
   } catch (e) { console.error(e); toast('This browser would not save it. Private windows and full storage block the Library.'); }
 }
 $('savelib').addEventListener('click', saveToLibrary);
+/* Shutterpath: send this photo across, or open one it sent here */
+$('tosp').addEventListener('click', async () => {
+  try {
+    const file = S.orig.file || await new Promise((ok) => S.orig.canvas.toBlob(ok, 'image/jpeg', 0.92));
+    await bridge.send('shutterpath', file, S.orig.file?.name || S.orig.name || 'photo.jpg');
+    location.href = `${SHUTTERPATH}#analyse/photo`;
+  } catch (e) { console.error(e); toast('This browser would not pass the photo across. Open Shutterpath and choose it there.'); }
+});
+if (location.hash === '#from=shutterpath') {
+  history.replaceState(null, '', location.pathname);
+  bridge.take('focal').then((file) => (file ? loadFile(file, { direct: true }) : notice('The photo from Shutterpath did not arrive. Choose it here instead.')));
+}
 lib.renderRecent();
 function route() {
   const inLibrary = location.hash === '#library';

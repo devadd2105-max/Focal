@@ -80,3 +80,7 @@ MIT. See `LICENSE`. The models in `vision/` keep their own licences: see `vision
 ## Editor layout
 
 Once a photo is open, Focal switches to a photo-editor style workspace on wide screens: a dark stage for the picture, a tool strip and histogram beneath it, and a side panel with slider-style scores. Shortcuts: G cycles the grid, J shows clipping, O subject, H horizon, F focus, E empty space, N lines, L lights out. On phones the page stays stacked.
+
+## Works with Shutterpath
+
+Each fix links to the Shutterpath lesson that teaches it, and a photo can be passed either way. Both apps are served from the same web address, so the file goes through the browser's own storage (`js/bridge.js`) and is not uploaded. It is read once and then deleted.
